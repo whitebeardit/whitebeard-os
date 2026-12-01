@@ -1141,7 +1141,12 @@ def main() -> int:
             elif dest.is_dir():
                 shutil.rmtree(dest)
             dest.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copytree(d, dest)
+            if d.is_symlink():
+                # skill que o pack só aponta (a fonte de verdade mora em outro repositório): instala um link
+                # para a fonte. Uma cópia viraria uma segunda versão que diverge na primeira edição.
+                dest.symlink_to(d.resolve())
+            else:
+                shutil.copytree(d, dest)
             claude_skills.mkdir(parents=True, exist_ok=True)
             if link.is_symlink():
                 link.unlink()

@@ -92,6 +92,25 @@ class AddonTest(unittest.TestCase):
             write(base / "skills" / skill / "SKILL.md", f"---\nname: {skill}\ndescription: teste\n---\n# {skill}\n")
         return write(base / "addon.yaml", text + textwrap.dedent(body))
 
+    # ------------------------------------------------------------ skill apontada por link
+    def test_symlinked_skill_installed_as_link_to_source(self) -> None:
+        """Skill que o pack só aponta (link para outro repositório) é instalada como link, não copiada."""
+        source = write(self.tmp / "other-repo" / "linked-skill" / "SKILL.md",
+                       "---\nname: linked-skill\ndescription: teste\n---\n# v1\n").parent
+        path = self.addon("linked")
+        write(path, path.read_text(encoding="utf-8") + "skills:\n  packs: [skills]\n")
+        (self.tmp / "linked" / "skills").mkdir()
+        (self.tmp / "linked" / "skills" / "linked-skill").symlink_to(source)
+        for _ in range(2):  # o segundo render troca o link sem apagar a fonte
+            self.ok("--addon", str(path))
+            dest = self.home / "skills" / "linked-skill"
+            self.assertTrue(dest.is_symlink())
+            self.assertEqual(dest.resolve(), source.resolve())
+            self.assertTrue((source / "SKILL.md").is_file())
+        (source / "SKILL.md").write_text("# v2\n", encoding="utf-8")
+        self.assertEqual((self.user / ".claude" / "skills" / "linked-skill" / "SKILL.md").read_text(encoding="utf-8"),
+                         "# v2\n")
+
     # ------------------------------------------------------------ A1
     def test_a1_example_addon_adds_mcp_and_skill(self) -> None:
         self.assertTrue(EXAMPLE_ADDON.is_file(), "falta o add-on de exemplo em tenants/example/addon-example/")

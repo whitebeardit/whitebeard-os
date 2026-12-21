@@ -236,7 +236,7 @@ packaging or signing per operating system. The app reads its folders through the
 
 Version `0.2.0-dev`. All three roles install from the same bootstrap:
 
-- **desktop**: proven in CI (Ubuntu 24.04 and macOS), on a throwaway Ubuntu and on a physical Mac (Apple Silicon,
+- **desktop**: proven in CI (Ubuntu 24.04), on a throwaway Ubuntu and on a physical Mac (Apple Silicon,
   2026-11-01). JARVIS Web comes prebuilt from [whitebeard-os-releases](https://github.com/whitebeardit/whitebeard-os-releases)
   (no npm or build on the installing machine).
 - **core**: Paperclip pinned in the lockfile and installed with Node 24's npm; upstream Hermes installed by default;

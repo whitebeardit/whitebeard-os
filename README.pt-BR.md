@@ -229,7 +229,7 @@ empacotamento nem assinatura por sistema operacional. O app lê as pastas pelo m
 
 Versão `0.2.0-dev`. Os três papéis instalam a partir do mesmo bootstrap:
 
-- **desktop**: provado em CI (Ubuntu 24.04 e macOS), em Ubuntu descartável e num Mac físico (Apple Silicon,
+- **desktop**: provado em CI (Ubuntu 24.04), em Ubuntu descartável e num Mac físico (Apple Silicon,
   2026-11-01). O JARVIS Web vem pronto de [whitebeard-os-releases](https://github.com/whitebeardit/whitebeard-os-releases)
   (sem npm nem build na máquina de quem instala).
 - **core**: Paperclip fixado no lockfile e instalado pelo npm do Node 24; Hermes upstream instalado por

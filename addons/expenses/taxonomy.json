@@ -1,0 +1,184 @@
+{
+  "version": 2,
+  "groups": {
+    "housing": {
+      "label": "Moradia",
+      "categories": {
+        "rent": "Aluguel",
+        "condo_fee": "Condomínio",
+        "property_tax": "IPTU",
+        "electricity": "Energia elétrica",
+        "solar_financing": "Financiamento de energia solar",
+        "water": "Água",
+        "gas": "Gás",
+        "internet_phone": "Internet e telefone",
+        "maintenance": "Manutenção da casa",
+        "household_supplies": "Itens de casa",
+        "furniture_appliances": "Móveis e eletrodomésticos",
+        "domestic_services": "Serviços domésticos"
+      }
+    },
+    "food": {
+      "label": "Alimentação",
+      "categories": {
+        "groceries": "Supermercado",
+        "restaurants": "Restaurantes e bares",
+        "delivery": "Delivery",
+        "bakery_coffee": "Padaria e café",
+        "alcohol": "Bebidas alcoólicas",
+        "snacks": "Lanches e doces"
+      }
+    },
+    "transport": {
+      "label": "Transporte",
+      "categories": {
+        "fuel": "Combustível",
+        "ride_hailing": "Aplicativos de transporte",
+        "public_transport": "Transporte público",
+        "parking": "Estacionamento",
+        "tolls": "Pedágio",
+        "vehicle_maintenance": "Manutenção do veículo",
+        "vehicle_insurance": "Seguro do veículo",
+        "vehicle_tax": "IPVA e licenciamento",
+        "vehicle_financing": "Financiamento do veículo"
+      }
+    },
+    "health": {
+      "label": "Saúde",
+      "categories": {
+        "health_insurance": "Plano de saúde",
+        "doctors": "Médicos",
+        "dentist": "Dentista",
+        "exams": "Exames",
+        "pharmacy": "Farmácia",
+        "therapy": "Terapia",
+        "hospital": "Hospital",
+        "gym_sports": "Academia e esporte"
+      }
+    },
+    "education": {
+      "label": "Educação",
+      "categories": {
+        "school_tuition": "Mensalidade escolar",
+        "school_expenses": "Compras no colégio",
+        "university": "Faculdade",
+        "courses": "Cursos",
+        "books_materials": "Livros e materiais",
+        "languages": "Idiomas"
+      }
+    },
+    "personal_care": {
+      "label": "Cuidados pessoais",
+      "categories": {
+        "hair_beauty": "Cabelo e beleza",
+        "cosmetics": "Cosméticos"
+      }
+    },
+    "leisure": {
+      "label": "Lazer",
+      "categories": {
+        "entertainment": "Entretenimento",
+        "events": "Eventos",
+        "hobbies": "Hobbies",
+        "games": "Jogos",
+        "nightlife": "Casas noturnas"
+      }
+    },
+    "shopping": {
+      "label": "Compras",
+      "categories": {
+        "clothing": "Roupas e calçados",
+        "electronics": "Eletrônicos",
+        "home_decor": "Decoração",
+        "marketplace_general": "Lojas online e variedades"
+      }
+    },
+    "subscriptions": {
+      "label": "Assinaturas e serviços",
+      "categories": {
+        "streaming": "Streaming",
+        "software_cloud": "Software e nuvem",
+        "news_media": "Notícias",
+        "memberships": "Clubes e associações"
+      }
+    },
+    "family": {
+      "label": "Filhos e família",
+      "categories": {
+        "childcare": "Cuidado de crianças",
+        "kids_activities": "Atividades dos filhos",
+        "kids_items": "Itens dos filhos",
+        "allowance": "Mesada",
+        "family_support": "Ajuda à família"
+      }
+    },
+    "pets": {
+      "label": "Pets",
+      "categories": {
+        "pet_food": "Ração e produtos",
+        "vet": "Veterinário",
+        "pet_services": "Serviços para pets"
+      }
+    },
+    "travel": {
+      "label": "Viagem",
+      "categories": {
+        "flights": "Passagens aéreas",
+        "lodging": "Hospedagem",
+        "travel_transport": "Transporte na viagem",
+        "travel_food": "Alimentação na viagem",
+        "travel_other": "Outros de viagem"
+      }
+    },
+    "financial": {
+      "label": "Custos financeiros",
+      "categories": {
+        "interest": "Juros",
+        "bank_fees": "Tarifas bancárias",
+        "card_annual_fee": "Anuidade do cartão",
+        "iof": "IOF",
+        "late_fees": "Multas por atraso",
+        "insurance_life": "Seguro de vida"
+      }
+    },
+    "taxes": {
+      "label": "Impostos",
+      "categories": {
+        "income_tax": "Imposto de renda",
+        "other_taxes": "Outros impostos"
+      }
+    },
+    "giving": {
+      "label": "Doações e presentes",
+      "categories": {
+        "donations": "Doações",
+        "gifts": "Presentes"
+      }
+    },
+    "non_spending": {
+      "label": "Não é gasto",
+      "categories": {
+        "card_bill_payment": "Pagamento de fatura",
+        "own_transfer": "Transferência entre contas próprias",
+        "family_transfer": "Transferência na família",
+        "investment_in": "Aplicação",
+        "investment_out": "Resgate",
+        "loan_principal": "Amortização de empréstimo"
+      }
+    },
+    "income": {
+      "label": "Receitas",
+      "categories": {
+        "salary": "Salário",
+        "freelance": "Trabalho autônomo",
+        "refund_reimbursement": "Reembolso",
+        "investment_income": "Rendimentos",
+        "other_income": "Outras receitas"
+      }
+    },
+    "uncategorized": {
+      "label": "A classificar",
+      "categories": {}
+    }
+  }
+}

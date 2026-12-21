@@ -9,6 +9,8 @@ O que o formato do Nubank tem de particular:
   outra. Por isso a chave é FITID + tipo (+ número da parcela). A descrição fica fora: o texto do IOF varia;
 - o estorno repete o FITID da compra que ele devolve;
 - o pagamento da fatura tem o mesmo FITID no extrato e na fatura (é o que liga os dois arquivos);
+- o que se paga antes do fechamento abate a própria fatura. O arquivo não distingue esse pagamento do da fatura
+  anterior; o leitor deduz pelo total e marca `prepayment`;
 - a parcela é lançada no início da fatura. A data da compra é estimada pelo começo do FITID, que parece ser o instante
   de criação. Isso não é documentado: use só como estimativa.
 
@@ -24,9 +26,11 @@ import sys
 from dataclasses import asdict, dataclass, field
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
+from itertools import combinations
 from pathlib import Path
 
 MAX_BYTES = 5 * 1024 * 1024
+MAX_PAYMENTS = 12  # limite de pagamentos para procurar quais abateram a fatura
 NUBANK_FID = "260"
 BRT = timezone(timedelta(hours=-3))
 TOKEN = re.compile(r"<(/?)([A-Za-z0-9.]+)>([^<]*)")
@@ -50,6 +54,7 @@ class Entry:
     installment: int | None = None
     installments: int | None = None
     estimated_purchase_date: date | None = None
+    prepayment: bool = False  # pagamento que abateu esta mesma fatura
 
 
 @dataclass
@@ -169,6 +174,14 @@ def read_entry(row: dict[str, str], source: str, nubank: bool) -> Entry:
     return entry
 
 
+def find_prepayments(st: Statement, missing: Decimal) -> list[list[Entry]]:
+    """Conjuntos de pagamentos que somam exatamente o que falta para chegar ao total da fatura."""
+    paid = [e for e in st.entries if e.kind == "bill_payment"]
+    if missing <= 0 or len(paid) > MAX_PAYMENTS:
+        return []
+    return [list(c) for n in range(1, len(paid) + 1) for c in combinations(paid, n) if sum(e.amount for e in c) == missing]
+
+
 def check(st: Statement) -> list[str]:
     problems = []
     seen: set[str] = set()
@@ -181,13 +194,20 @@ def check(st: Statement) -> list[str]:
         if e.installment is not None and not 1 <= e.installment <= (e.installments or 0):
             problems.append(f"invalid_installment: {e.key}")
     if st.source == "card":
-        # o total da fatura é a soma dos lançamentos sem o pagamento da fatura anterior; o extrato não traz saldo
-        # inicial, então lá não há o que somar
+        # o total da fatura é a soma dos lançamentos sem o pagamento da fatura anterior, menos o que foi pago antes do
+        # fechamento; o extrato não traz saldo inicial, então lá não há o que somar
         total = sum((e.amount for e in st.entries if e.kind != "bill_payment"), Decimal(0))
         if st.balance is None:
             problems.append("missing_total")
         elif total != st.balance:
-            problems.append(f"total_mismatch: entries {total}, file {st.balance}")
+            found = find_prepayments(st, st.balance - total)
+            if len(found) == 1:
+                for e in found[0]:
+                    e.prepayment = True
+            elif found:
+                problems.append(f"ambiguous_prepayment: {len(found)} combinations")
+            else:
+                problems.append(f"total_mismatch: entries {total}, file {st.balance}")
     return problems
 
 

@@ -1,4 +1,4 @@
-"""Leitor de OFX do add-on expenses (OX1–OX13). Todos os dados são inventados."""
+"""Leitor de OFX do add-on expenses (OX1–OX14). Todos os dados são inventados."""
 from __future__ import annotations
 
 import sys
@@ -139,6 +139,19 @@ class OfxReaderTest(unittest.TestCase):
         self.assertEqual([e.kind for e in st.entries], ["purchase", "refund"])
         self.assertEqual(st.entries[0].fitid, st.entries[1].fitid)
         self.assertEqual(st.problems, [])
+
+    def test_ox14_payment_before_closing_reduces_the_bill(self) -> None:
+        def bill(extra: list[str], balance: str) -> ofx.Statement:
+            return ofx.parse(file("card", CARD + extra, balance).encode())
+        early = row("20260210", "200.00", "Pagamento recebido", fitid("20260210", 6))
+        st = bill([early], "-150.10")
+        self.assertEqual(st.problems, [])
+        self.assertEqual([(e.amount, e.prepayment) for e in st.entries if e.kind == "bill_payment"],
+                         [(Decimal("900.00"), False), (Decimal("200.00"), True)])
+        self.assertFalse(any(e.prepayment for e in self.card().entries))
+        twin = row("20260211", "200.00", "Pagamento recebido", fitid("20260211", 7))
+        self.assertEqual([p.split(":")[0] for p in bill([early, twin], "-150.10").problems], ["ambiguous_prepayment"])
+        self.assertEqual([p.split(":")[0] for p in bill([early], "-150.11").problems], ["total_mismatch"])
 
 
 if __name__ == "__main__":

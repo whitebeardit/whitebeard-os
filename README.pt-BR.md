@@ -400,7 +400,33 @@ tarefa sozinhas no horário (cron de 5 campos, fuso do computador) e publicam a 
 dele; ali sai só o texto final da entrega); valem na hora, sem colocar em uso. A rotina
 `weekly-summary` (segunda, 8h) vem por padrão.
 
-## Add-ons: uma especialização fora do tenant
+## Add-ons
+
+### Catálogo
+
+`./bootstrap.sh --list-addons` mostra os add-ons que você pode usar e quais estão ligados. Os públicos ficam em `addons/`:
+
+| Nome | O que faz | Situação |
+|---|---|---|
+| `expenses` | Lê extratos e faturas, classifica os gastos pessoais e mostra para onde vai o dinheiro | em desenvolvimento |
+
+```sh
+./bootstrap.sh --list-addons                    # não altera nada
+./bootstrap.sh --apply --addon <nome>           # liga pelo nome
+./bootstrap.sh --apply --remove-addon <nome>
+```
+
+Para um add-on privado aparecer na sua instalação, declare o caminho dele no `jarvis.yaml` do seu tenant; ninguém mais o vê:
+
+```yaml
+addon_catalog:
+  - ../meu-addon/addon.yaml   # relativo ao jarvis.yaml
+```
+
+A ficha é o próprio `addon.yaml`: `title`, `description` (um texto só ou um por idioma) e `status` (`available` ou
+`development`, que não dá para ligar pelo nome).
+
+### Uma especialização fora do tenant
 
 Um add-on soma MCPs, skills e segredos ao tenant sem mexer no `jarvis.yaml` dele. Serve para uma especialização
 que mora em outro repositório, privado por exemplo, por cima de um tenant público.

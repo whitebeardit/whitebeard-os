@@ -22,6 +22,7 @@ APPLY=0
 PAPERCLIP_LOCAL=0
 ADDONS=""        # --addon: um addon.yaml por linha
 REMOVE_ADDONS="" # --remove-addon: um nome por linha
+LIST_ADDONS=0
 # o knowledge gerou um segredo novo (token do MCP): render e MCPs precisam ser reaplicados
 RERENDER=0
 HERMES_RESTART=0
@@ -39,6 +40,7 @@ export PATH HERMES_HOME NVM_DIR
 usage() {
   cat <<EOF
 uso: $0 --tenant <jarvis.yaml> [opções]
+     $0 --list-addons
 
   --tenant <arquivo>   declaração do tenant (obrigatório; ex.: tenants/example/jarvis.yaml)
   --role a,b           papéis: desktop, core, knowledge. Padrão: os do host \`local\` em \`nodes:\` do tenant (sem nodes: os três, tudo-em-um)
@@ -52,7 +54,8 @@ uso: $0 --tenant <jarvis.yaml> [opções]
   --telegram           liga o Telegram: pede o token do bot e reconhece o seu chat pela primeira mensagem
   --apply              só reaplica a configuração de uma instalação feita (segredos novos, Telegram): render, MCPs
                        e Hermes; não instala nada nem mexe no JARVIS Web. Tenant e papéis vêm da instalação
-  --addon <arquivo>    liga um add-on (addon.yaml: MCPs, skills e segredos somados ao tenant); repetível. Fica
+  --list-addons        mostra o catálogo de add-ons: os disponíveis e os ligados; não altera nada
+  --addon <nome|arquivo> liga um add-on, pelo nome no catálogo ou pelo addon.yaml; repetível. Fica
                        lembrado na instalação: o --apply seguinte o mantém sem repetir a opção
   --remove-addon <nome> desliga um add-on ligado (tira os MCPs, as skills e os segredos dele); repetível
   --paperclip-local    migra um Paperclip já instalado (autenticado, na rede) para só esta máquina, sem login
@@ -73,6 +76,7 @@ while [ $# -gt 0 ]; do
     --no-prompt)      NO_PROMPT=1; shift ;;
     --telegram)       WITH_TELEGRAM=1; shift ;;
     --apply)          APPLY=1; shift ;;
+    --list-addons)    LIST_ADDONS=1; shift ;;
     --addon)          ADDONS="$ADDONS$2
 "; shift 2 ;;
     --remove-addon)   REMOVE_ADDONS="$REMOVE_ADDONS$2
@@ -109,6 +113,13 @@ run() {
 with_node() { bash -c ". '$NVM_DIR/nvm.sh' --no-use >/dev/null 2>&1; nvm use --silent '$NODE_VERSION' >/dev/null 2>&1 || true; $1"; }
 # Pasta do Node fixado (atalhos de serviço chamam o binário por este caminho, sem depender do PATH)
 node_bin_dir() { printf '%s/versions/node/v%s/bin' "$NVM_DIR" "$NODE_VERSION"; }
+
+if [ "$LIST_ADDONS" = 1 ]; then
+  have uv || die "--list-addons: precisa do uv (o bootstrap instala na primeira instalação)"
+  if [ -n "$TENANT" ]; then set -- --tenant "$TENANT"; else set --; fi
+  uv run --quiet "$KERNEL_DIR/bin/jarvis_addons.py" --home "$JARVIS_HOME" "$@"
+  exit $?
+fi
 
 [ -n "$TENANT" ] || { usage >&2; die "--tenant é obrigatório"; }
 [ -f "$TENANT" ] || die "tenant não encontrado: $TENANT"

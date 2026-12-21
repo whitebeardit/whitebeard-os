@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Testes de aceite do mecanismo de add-on do kernel (A1 a A10).
+"""Testes de aceite do mecanismo de add-on do kernel (A1 a A11).
 
 Rodam o jarvis_render.py de verdade, com o tenant de exemplo, numa $HOME temporária. Só biblioteca padrão;
 o render é chamado pelo `uv run`, como o bootstrap faz.
@@ -372,6 +372,74 @@ class AddonTest(unittest.TestCase):
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("plugin.yaml", r.stdout + r.stderr)
         self.assertFalse((self.home / "addons.json").exists())
+
+    # ------------------------------------------------------------ A11: catálogo
+    def tenant_with(self, *entries: str) -> Path:
+        """Cópia do tenant de exemplo, em tmp/tenant, com `addon_catalog`."""
+        folder = self.tmp / "tenant"
+        shutil.copytree(TENANT.parent, folder, dirs_exist_ok=True)
+        path = folder / "jarvis.yaml"
+        path.write_text(TENANT.read_text(encoding="utf-8") + f"\naddon_catalog: {json.dumps(list(entries))}\n", encoding="utf-8")
+        return path
+
+    def cards(self, tenant: Path | None = None, language: str = "pt-BR") -> dict[str, dict]:
+        env = dict(os.environ, HOME=str(self.user), UV_CACHE_DIR=UV_CACHE, JARVIS_LANGUAGE=language)
+        r = subprocess.run(["uv", "run", "--quiet", str(KERNEL / "bin" / "jarvis_addons.py"), "--home", str(self.home), "--json",
+                            *(["--tenant", str(tenant)] if tenant else [])], capture_output=True, text=True, env=env, check=False)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return {c["name"]: c for c in json.loads(r.stdout)}
+
+    def test_a11_every_public_addon_is_valid_and_in_the_readmes(self) -> None:
+        files = sorted((REPO / "addons").glob("*/addon.yaml"))
+        self.assertEqual([p.parent.name for p in files], sorted(p.name for p in (REPO / "addons").iterdir() if p.is_dir()))
+        cards = self.cards()
+        for path in files:
+            self.ok("--dry-run", "--addon", str(path))
+            card = cards[path.parent.name]  # a pasta tem o nome do add-on
+            self.assertEqual((card["source"], card["error"], card["enabled"]), ("kernel", None, False))
+            self.assertTrue(card["description"])
+            for readme in ("README.md", "README.pt-BR.md"):
+                self.assertIn(f"| `{card['name']}` |", (REPO / readme).read_text(encoding="utf-8"))
+
+    def test_a11_tenant_addon_is_listed_and_turned_on_by_name(self) -> None:
+        self.addon("private-one", "title: {en: Private, pt-BR: Particular}\n", mcp="private_mcp")
+        tenant = self.tenant_with("../private-one/addon.yaml")
+        self.assertNotIn("private-one", self.cards(TENANT))
+        card = self.cards(tenant)["private-one"]
+        self.assertEqual((card["title"], card["source"], card["enabled"]), ("Particular", "tenant", False))
+        self.assertEqual(self.cards(tenant, "en")["private-one"]["title"], "Private")
+        self.ok("--tenant", str(tenant), "--addon", "private-one")
+        self.assertIn("private_mcp", json.dumps(self.hermes_mcp()))
+        self.assertTrue(self.cards(tenant)["private-one"]["enabled"])
+        # ligado continua na lista mesmo quando o tenant não o declara
+        self.assertEqual(self.cards(TENANT)["private-one"]["source"], "installed")
+
+    def test_a11_unknown_or_unfinished_name_refused_without_changes(self) -> None:
+        self.addon("draft", "status: development\n")
+        tenant = self.tenant_with("../draft/addon.yaml")
+        self.ok("--tenant", str(tenant))
+        before = snapshot(self.home)
+        for name, message in (("nope", "não está no catálogo"), ("draft", "em desenvolvimento")):
+            r = self.render("--tenant", str(tenant), "--addon", name)
+            self.assertNotEqual(r.returncode, 0)
+            self.assertIn(message, r.stdout + r.stderr)
+        self.assertEqual(snapshot(self.home), before)
+        self.ok("--tenant", str(tenant), "--addon", str(self.tmp / "draft" / "addon.yaml"))  # pelo arquivo, quem desenvolve liga
+
+    def test_a11_broken_addon_does_not_hide_the_others(self) -> None:
+        self.addon("good")
+        write(self.tmp / "bad" / "addon.yaml", "addon: [\n")
+        cards = self.cards(self.tenant_with("../good/addon.yaml", "../bad/addon.yaml", "../missing/addon.yaml"))
+        self.assertIsNone(cards["good"]["error"])
+        self.assertIn("inválido", cards["bad"]["error"])
+        self.assertIn("não encontrado", cards["missing"]["error"])
+
+    def test_a11_same_name_twice_asks_for_the_file(self) -> None:
+        self.addon("one")
+        write(self.tmp / "other" / "addon.yaml", "addon: one\n")
+        r = self.render("--tenant", str(self.tenant_with("../one/addon.yaml", "../other/addon.yaml")), "--addon", "one")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("mais de um", r.stdout + r.stderr)
 
     def test_a9_dry_run_writes_nothing(self) -> None:
         r = self.ok("--addon", str(EXAMPLE_ADDON), "--dry-run")

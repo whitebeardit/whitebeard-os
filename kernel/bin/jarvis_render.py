@@ -26,6 +26,8 @@ from pathlib import Path
 import yaml
 from jsonschema import Draft202012Validator
 
+import jarvis_addons
+
 ROLES = ("desktop", "core", "satellite", "knowledge")
 DEFAULT_MODULES = ["systems", "knowledge", "files", "communications", "tools", "diagnostics", "camera", "operations"]
 VAR_RE = re.compile(r"\$\{([A-Z][A-Z0-9_]*)\}")
@@ -282,8 +284,8 @@ def installed_skills_hint(kernel: Path, tenant_dir: Path, data: dict) -> set[str
 # Um add-on soma MCPs, skills e segredos ao tenant sem mexer no jarvis.yaml dele (uma especialização que mora
 # em outro repositório, privado por exemplo). Ligado com `bootstrap.sh --addon <addon.yaml>`, fica lembrado em
 # $JARVIS_HOME/addons.json, como o tenant fica em tenant.path; sai com `--remove-addon <nome>`.
-ADDON_STATE = "addons.json"
-ADDON_NAME_RE = r"^[a-z0-9][a-z0-9-]*$"
+ADDON_STATE = jarvis_addons.STATE
+ADDON_NAME_RE = jarvis_addons.NAME_RE
 HERMES_PLUGIN_NAME_RE = r"^[a-z0-9][a-z0-9_-]*$"  # vira nome de pasta em <home do Hermes>/plugins/
 KERNEL_MCP = ("knowledge", "vault", "github", "office")
 
@@ -298,8 +300,12 @@ def addon_schema(schema: dict) -> dict:
     p = schema["properties"]
     hermes = {"type": "object", "additionalProperties": False,
               "properties": {"plugins": {"type": "array", "items": {"type": "string", "minLength": 1}}}}
+    # title e description: um texto só ou um por idioma da interface
+    text = {"anyOf": [{"type": "string"}, {"type": "object", "minProperties": 1, "additionalProperties": False,
+                                           "properties": {"en": {"type": "string"}, "pt-BR": {"type": "string"}}}]}
+    status = {"enum": [jarvis_addons.AVAILABLE, jarvis_addons.DEVELOPMENT]}
     return {"type": "object", "required": ["addon"], "additionalProperties": False, "$defs": schema.get("$defs", {}),
-            "properties": {"addon": {"type": "string", "pattern": ADDON_NAME_RE}, "description": {"type": "string"},
+            "properties": {"addon": {"type": "string", "pattern": ADDON_NAME_RE}, "title": text, "description": text, "status": status,
                            "mcp": p["mcp"], "skills": p["skills"], "secrets": p["secrets"], "hermes": hermes}}
 
 
@@ -356,7 +362,7 @@ def read_addon(path: Path, schema: dict) -> dict:
             "secrets": list(d.get("secrets", []) or []), "skills": skills, "hermes_plugins": plugins}
 
 
-def load_addons(home: Path, kernel: Path, tenant_dir: Path, data: dict, schema: dict,
+def load_addons(home: Path, kernel: Path, tenant_path: Path, data: dict, schema: dict,
                     new_addons: list[str], remove: list[str]) -> tuple[list[dict], list[dict]]:
     """Os add-ons ligados (lembrados + novos − removidos), já somados a `data`, e os que acabaram de sair.
 
@@ -377,6 +383,12 @@ def load_addons(home: Path, kernel: Path, tenant_dir: Path, data: dict, schema: 
     order = [e["addon"] for e in state if e["addon"] not in remove]
     paths = {n: Path(remembered[n]["path"]) for n in order}
     enabled_addons: dict[str, dict] = {}
+    if any(jarvis_addons.is_name(n) for n in new_addons):  # --addon <nome>: o caminho vem do catálogo
+        try:
+            cards = jarvis_addons.catalog(kernel.parent, tenant_path, home)
+            new_addons = [jarvis_addons.resolve(n, cards) if jarvis_addons.is_name(n) else n for n in new_addons]
+        except jarvis_addons.CatalogError as e:
+            raise AddonError(f"add-on {e}. Nada foi alterado.") from None
     for new_path in new_addons:
         a = read_addon(Path(new_path).expanduser().resolve(), schema)
         if a["addon"] in enabled_addons and enabled_addons[a["addon"]]["path"] != a["path"]:
@@ -394,7 +406,7 @@ def load_addons(home: Path, kernel: Path, tenant_dir: Path, data: dict, schema: 
     # nomes que não podem repetir: um MCP ou uma skill do add-on substituiria em silêncio a do tenant ou do kernel
     used_mcp = {m["name"]: "o tenant" for m in data.get("mcp", []) or []}
     used_mcp.update({n: "o kernel" for n in KERNEL_MCP})
-    used_skills = {n: "o kernel ou o tenant" for n in installed_skills_hint(kernel, tenant_dir, data)}
+    used_skills = {n: "o kernel ou o tenant" for n in installed_skills_hint(kernel, tenant_path.parent, data)}
     secret_names = {s["name"] for s in data.get("secrets", []) or []}
     used_plugins: dict[str, str] = {}
     for a in result:  # antes de somar qualquer coisa a `data`: nome de plugin repetido é erro sem escrita
@@ -644,7 +656,7 @@ def main() -> int:
     ap.add_argument("--role", default="desktop", help="papéis separados por vírgula: desktop,core,knowledge")
     ap.add_argument("--home", required=True, help="$JARVIS_HOME")
     ap.add_argument("--kernel", required=True, help="pasta kernel/ do repositório")
-    ap.add_argument("--addon", action="append", default=[], help="addon.yaml a ligar (repetível); fica lembrado em $JARVIS_HOME/addons.json")
+    ap.add_argument("--addon", action="append", default=[], help="addon.yaml ou nome do catálogo a ligar (repetível); fica lembrado em $JARVIS_HOME/addons.json")
     ap.add_argument("--remove-addon", action="append", default=[], metavar="NOME", help="desliga um add-on lembrado (repetível)")
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--allow-fewer-roles", action="store_true", help="permite renderizar menos papéis do que os instalados (o bootstrap usa ao adiar o knowledge ou quando a pessoa passa --role)")
@@ -680,7 +692,7 @@ def main() -> int:
                   "Para converter: python3 kernel/bin/migrate_0_4.py --home ~/.jarvis --tenant <jarvis.yaml>", file=sys.stderr)
         return 2
     try:
-        addons, removed_addons = load_addons(home, kernel, tenant_dir, data, schema, args.addon, args.remove_addon)
+        addons, removed_addons = load_addons(home, kernel, tenant_path, data, schema, args.addon, args.remove_addon)
     except AddonError as e:
         print(f"[render] {e}", file=sys.stderr)
         return 2

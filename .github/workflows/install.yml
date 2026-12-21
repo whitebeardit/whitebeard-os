@@ -35,7 +35,9 @@ jobs:
         run: ./bootstrap.sh --tenant tenants/example/jarvis.yaml --role desktop,core,knowledge --dry-run
       - name: add-on de exemplo (dry-run)
         run: ./bootstrap.sh --tenant tenants/example/jarvis.yaml --role desktop,core,knowledge --dry-run --addon tenants/example/addon-example/addon.yaml
-      - name: testes do mecanismo de add-on (A1 a A10)
+      - name: catálogo de add-ons (sem instalação)
+        run: ./bootstrap.sh --list-addons | grep -q '^expenses '
+      - name: testes do mecanismo de add-on (A1 a A11)
         run: PATH="$HOME/.local/bin:$PATH" python3 test/test_addon.py
       - name: plugins do Hermes trazidos por add-on (HP1 a HP8)
         run: PATH="$HOME/.local/bin:$PATH" python3 test/test_hermes_plugins.py

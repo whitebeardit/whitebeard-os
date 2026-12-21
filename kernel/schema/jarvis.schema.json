@@ -81,6 +81,14 @@
       "type": "string",
       "description": "pasta de dados do tenant (posts, métricas, contratos, registros do JARVIS Web), relativa a $HOME; vira $JARVIS_DATA. Padrão: $JARVIS_HOME/data"
     },
+    "addon_catalog": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
+      "description": "add-ons do tenant que aparecem no catálogo (./bootstrap.sh --list-addons): caminhos de addon.yaml, relativos ao jarvis.yaml. Só lista; quem liga é --addon"
+    },
     "interface": {
       "type": "object",
       "additionalProperties": false,

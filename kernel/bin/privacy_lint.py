@@ -10,7 +10,7 @@ proibidos com --denylist (um termo por linha; comparação sem diferenciar maiú
 no kernel. Uma linha pode ser liberada com o marcador `privacy-lint: allow`.
 
 Uso: privacy_lint.py [--denylist ARQUIVO] [CAMINHO ...]
-Padrão de caminhos: kernel bootstrap.sh README.md docs tenants .github test
+Padrão de caminhos: kernel addons bootstrap.sh README.md docs tenants .github test
 """
 from __future__ import annotations
 
@@ -21,7 +21,7 @@ from pathlib import Path
 
 ALLOW = "privacy-lint: allow"
 SKIP_DIRS = {".git", "node_modules", ".venv", "__pycache__"}
-DEFAULT_PATHS = ["kernel", "bootstrap.sh", "README.md", "docs", "tenants", ".github", "test"]
+DEFAULT_PATHS = ["kernel", "addons", "bootstrap.sh", "README.md", "docs", "tenants", ".github", "test"]
 
 RULES: list[tuple[str, re.Pattern[str]]] = [
     ("absolute-home-path", re.compile(r"(?<![\w/])/(?:home|Users)/[A-Za-z0-9._-]+")),

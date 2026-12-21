@@ -47,6 +47,8 @@ jobs:
         run: PATH="$HOME/.local/bin:$PATH" python3 test/test_assistant_sessions.py
       - name: rotina que publica no grupo de um assistente (só o texto final, no canal escolhido)
         run: python3 test/test_routine_publication.py
+      - name: add-on expenses, leitor de OFX (dados inventados)
+        run: python3 test/test_expenses_ofx.py
 
   install:
     needs: lint

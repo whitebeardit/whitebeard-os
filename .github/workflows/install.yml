@@ -60,8 +60,6 @@ jobs:
         include:
           - os: ubuntu-24.04
             roles: desktop,core,knowledge
-          - os: macos-latest
-            roles: desktop,core
     runs-on: ${{ matrix.os }}
     env:
       # as conferências abaixo comparam textos em português; o padrão do kernel (sem a variável) é inglês

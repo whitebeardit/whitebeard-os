@@ -44,6 +44,8 @@ HERMES_EXCLUDE = [
 JARVIS_EXCLUDE = ["tools", "tools/**", "compose", "compose/**", "render", "render/**", "vault-index", "vault-index/**"]
 # dados do tenant ($JARVIS_DATA): caches e tokens por máquina ficam de fora
 DATA_EXCLUDE = ["**/node_modules", "**/node_modules/**", "**/__pycache__", "**/__pycache__/**", "*.log", "*.pid", "*.sock", "*.db-shm", "*.db-wal", "thumbs", "thumbs/**"]
+# gastos pessoais do add-on expenses: só saem com --with-expenses
+DATA_PERSONAL = ["expenses", "expenses/**"]
 DATA_SECRETS = ["jarvis-web.json", "paperclip-board-key", "instagram.json"]
 CLAUDE_INCLUDE = ["settings.json", "CLAUDE.md", "keybindings.json"]
 
@@ -94,6 +96,7 @@ def main() -> int:
     ap.add_argument("--paperclip-home", default=os.environ.get("PAPERCLIP_HOME", str(Path.home() / ".paperclip")))
     ap.add_argument("--instance", default="default")
     ap.add_argument("--only", default="", help="stores separados por vírgula (padrão: todos)")
+    ap.add_argument("--with-expenses", action="store_true", help="inclui os gastos pessoais do add-on expenses")
     ap.add_argument("--without", default="", help="grupos do tenant a excluir (export.groups), ex.: financeiro")
     ap.add_argument("--with-secrets", action="store_true", help="inclui secrets.env e .env do Hermes (cuidado)")
     ap.add_argument("--with-vault", action="store_true", help="inclui o conteúdo do vault (normalmente é git)")
@@ -139,7 +142,9 @@ def main() -> int:
         rel = str(dh.resolve().relative_to(jh.resolve()))
         jx += [rel, rel + "/**"]  # os dados vão no store próprio, não duas vezes
     add_store("jarvis", jh, walk(jh, jx))
-    dx = DATA_EXCLUDE + ([] if a.with_secrets else DATA_SECRETS) + tenant_exclude
+    if (dh / "expenses").is_dir() and not a.with_expenses:
+        log("aviso: os gastos pessoais (expenses) ficam de fora; use --with-expenses para levar")
+    dx = DATA_EXCLUDE + ([] if a.with_expenses else DATA_PERSONAL) + ([] if a.with_secrets else DATA_SECRETS) + tenant_exclude
     add_store("data", dh, walk(dh, dx), "" if a.with_secrets else "sem tokens por máquina (jarvis-web.json, paperclip-board-key, instagram.json)")
     hx = [p for p in HERMES_EXCLUDE if a.with_secrets is False or p not in (".env", ".env.*")] + tenant_exclude
     add_store("hermes", hh, walk(hh, hx))

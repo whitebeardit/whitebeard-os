@@ -406,7 +406,33 @@ conversation with JARVIS (`where: telegram`) or to an assistant's group (`where:
 channels; there only the final text of the delivery is posted); they take effect
 immediately, without putting into use. The `weekly-summary` (weekly summary) routine (Monday, 8 am) comes by default.
 
-## Add-ons: a specialization outside the tenant
+## Add-ons
+
+### Catalog
+
+`./bootstrap.sh --list-addons` shows the add-ons you can use and which ones are on. The public ones live in `addons/`:
+
+| Name | What it does | Status |
+|---|---|---|
+| `expenses` | Reads bank statements and card bills, classifies personal spending and shows where the money goes | in development |
+
+```sh
+./bootstrap.sh --list-addons                    # changes nothing
+./bootstrap.sh --apply --addon <name>           # turns one on by its name
+./bootstrap.sh --apply --remove-addon <name>
+```
+
+To list a private add-on in your own installation, declare its path in your tenant's `jarvis.yaml`; nobody else sees it:
+
+```yaml
+addon_catalog:
+  - ../my-addon/addon.yaml   # relative to jarvis.yaml
+```
+
+The card is the `addon.yaml` itself: `title`, `description` (one text, or one per language) and `status` (`available` or
+`development`, which can't be turned on by name).
+
+### A specialization outside the tenant
 
 An add-on adds MCP servers, skills and secrets to the tenant without touching its `jarvis.yaml`. It fits a
 specialization that lives in another repository, a private one for example, on top of a public tenant.

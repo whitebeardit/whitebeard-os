@@ -1,0 +1,9 @@
+# Ficha do add-on no catálogo (./bootstrap.sh --list-addons). Passa a `available` quando trouxer o MCP e as skills.
+addon: expenses
+title:
+  en: Expenses
+  pt-BR: Gastos pessoais
+description:
+  en: Reads bank statements and card bills, classifies personal spending and shows where the money goes.
+  pt-BR: Lê extratos e faturas, classifica os gastos pessoais e mostra para onde vai o dinheiro.
+status: development

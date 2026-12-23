@@ -95,6 +95,13 @@ class ExpensesMcpTest(unittest.TestCase):
         self.assertEqual((items["total"], items["rows"][0]["name"]), ("R$ 1.234,50", "Bistro Ficticio"))
         self.assertEqual(self.tool("list_entries", name="misteriosa")["entries"], 1)
 
+    def test_em5_total_is_the_family_unless_someone_asks_for_one_person(self) -> None:
+        self.load()
+        self.tool("add_rule", pattern="bistro", category="food.restaurants", member="ana")
+        whole, ana = (self.tool("spending_report", month="2026-03", **kw) for kw in ({}, {"member": "ana"}))
+        self.assertEqual((whole["total"], whole["member"]), ("R$ 1.300,00", "todos"))
+        self.assertEqual((ana["total"], ana["member"]), ("R$ 1.234,50", "ana"))
+
     def test_em6_one_entry_classified_by_hand(self) -> None:
         self.load()
         entry = self.tool("list_entries", name="misteriosa")["rows"][0]["entry"]

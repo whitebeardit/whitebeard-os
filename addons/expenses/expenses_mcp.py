@@ -25,6 +25,8 @@ PATH = {**TEXT, "description": "grupo ou categoria, ex.: food ou food.restaurant
 MONTH = {**TEXT, "description": "AAAA-MM; sem ele, o período inteiro"}
 BASIS = {**TEXT, "enum": list(BASES), "description": "cash (padrão): quando o dinheiro saiu; accrual: a compra inteira no dia em que foi feita"}
 MEMBER = {**TEXT, "description": f"de quem é: {OWNER} para o dono, ou o primeiro nome da pessoa da família"}
+ONLY_MEMBER = {**TEXT, "description": "só os gastos desta pessoa. Deixe de fora para o total da família, inclusive em \"quanto gastei\"; "
+               f"use só quando perguntarem de uma pessoa específica ({OWNER} é o dono)"}
 LIMIT = {**NUMBER, "minimum": 1, "maximum": MAX_ROWS}
 
 
@@ -120,7 +122,7 @@ def classify_entry(store: Store, entry: str, category: str, member: str | None =
 def spending_report(store: Store, month: str | None = None, path: str | None = None, basis: str = "cash",
                     member: str | None = None) -> dict:
     s = Report(store).summary(basis, check_month(month), check_path(store, path), member)
-    out = {**s, "total": money(s["total"]), "forecast": money(s["forecast"]), "names": len(s["rows"]), "rows": [
+    out = {**s, "member": member or "todos", "total": money(s["total"]), "forecast": money(s["forecast"]), "names": len(s["rows"]), "rows": [
         {**r, "total": money(r["total"]), "forecast": money(r["forecast"]),
          "share": f"{100 * r['total'] / s['total']:.0f}%" if s["total"] > 0 else None} for r in s["rows"][:MAX_ROWS]]}
     if s["undetailed"]:
@@ -169,9 +171,9 @@ TOOLS = {
                        ["entry", "category"]),
     "spending_report": (spending_report, "Total gasto e a divisão um nível abaixo de `path`: grupos, depois categorias, depois nomes. "
                         "`forecast` é a parte ainda não paga; `undetailed` saiu da conta mas não está no total.",
-                        {"month": MONTH, "path": PATH, "basis": BASIS, "member": MEMBER}, []),
+                        {"month": MONTH, "path": PATH, "basis": BASIS, "member": ONLY_MEMBER}, []),
     "list_entries": (list_entries, "As compras, uma a uma, da maior para a menor: o último nível do detalhe.",
-                     {"month": MONTH, "path": PATH, "basis": BASIS, "member": MEMBER,
+                     {"month": MONTH, "path": PATH, "basis": BASIS, "member": ONLY_MEMBER,
                       "name": {**TEXT, "description": "parte do nome do estabelecimento"}, "limit": LIMIT}, []),
     "missing_bills": (missing_bills, "Períodos sem fatura entre duas faturas importadas do mesmo cartão.", {}, []),
 }

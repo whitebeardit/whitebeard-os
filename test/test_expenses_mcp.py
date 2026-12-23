@@ -71,6 +71,12 @@ class ExpensesMcpTest(unittest.TestCase):
         self.tool("undo_import", document=self.tool("list_documents")["documents"][0]["document"])
         self.assertEqual(self.tool("import_file", path=str(self.bill))["status"], "new_account")
 
+    def test_em2_same_person_written_in_another_way(self) -> None:
+        self.assertEqual(self.tool("import_file", path=str(self.bill), member="Zoé Ana")["member"], "zoe_ana")
+        self.tool("add_rule", pattern="bistro", category="food.restaurants", member="zoe_ana")
+        self.assertEqual(self.tool("spending_report", member="ZOÉ ANA")["total"], "R$ 1.300,00")
+        self.refused("spending_report", member="!!")
+
     def test_em3_import_answers_with_what_the_assistant_has_to_say(self) -> None:
         r = self.load()
         self.assertEqual((r["status"], r["added"], r["due"], r["due_estimated"]), ("imported", 2, "2026-03-05", False))

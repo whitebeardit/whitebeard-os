@@ -28,8 +28,9 @@ Documento pessoal nunca vai para a pasta, o banco ou as tarefas da empresa, nem 
 ## Chegou um arquivo
 
 - **OFX:** chame `import_file` com o caminho recebido.
-  - `new_account`: nada foi gravado. Faça a pergunta de `ask`. Se for pessoal, chame de novo com `member` (`owner` para o
-    dono, ou o primeiro nome da pessoa). Se for da empresa, não importe.
+  - `new_account`: nada foi gravado. Faça a pergunta de `ask`, termine a resposta e espere. Quem enviou não diz de quem é:
+    o dono também manda as faturas da família. Depois da resposta, se for pessoal, chame de novo com `member` (`owner` para
+    o dono, ou o primeiro nome da pessoa). Se for da empresa, não importe.
   - `imported`: responda em poucas linhas o período, quantos lançamentos entraram, o que falta classificar e que dá para
     desfazer. Se `due_estimated`, diga o vencimento usado e pergunte se está certo; para corrigir, `undo_import` e
     `import_file` com `due`. Se houver `missing_bills`, peça a fatura que falta.

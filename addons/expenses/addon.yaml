@@ -1,4 +1,4 @@
-# Ficha do add-on no catálogo (./bootstrap.sh --list-addons). Passa a `available` quando trouxer o MCP e as skills.
+# Ficha do add-on no catálogo (./bootstrap.sh --list-addons).
 addon: expenses
 title:
   en: Expenses
@@ -6,4 +6,15 @@ title:
 description:
   en: Reads bank statements and card bills, classifies personal spending and shows where the money goes.
   pt-BR: Lê extratos e faturas, classifica os gastos pessoais e mostra para onde vai o dinheiro.
-status: development
+status: available
+owner_only: true # finanças pessoais: os assistentes da equipe não recebem o MCP
+
+mcp:
+  - name: expenses
+    transport: stdio
+    command: python3
+    args: ["./expenses_mcp.py"]
+
+skills:
+  packs:
+    - skills

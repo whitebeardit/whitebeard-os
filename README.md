@@ -414,7 +414,7 @@ immediately, without putting into use. The `weekly-summary` (weekly summary) rou
 
 | Name | What it does | Status |
 |---|---|---|
-| `expenses` | Reads bank statements and card bills, classifies personal spending and shows where the money goes | in development |
+| `expenses` | Reads bank statements and card bills, classifies personal spending and shows where the money goes | available |
 
 ```sh
 ./bootstrap.sh --list-addons                    # changes nothing
@@ -448,7 +448,8 @@ The `addon.yaml` has a name (`addon`, lowercase letters, digits and hyphens) and
 resolved from the add-on's folder. An add-on MCP server or skill can't reuse a name that already exists in the
 kernel, the tenant or another add-on: the render refuses and changes nothing. `--addon` can be repeated. The add-ons
 that are on are listed in `$JARVIS_HOME/addons.json`. An add-on's stdio MCP servers get `JARVIS_TENANT` and
-`JARVIS_DATA` from the kernel; the add-on can't override them. Example in `tenants/example/addon-example/`.
+`JARVIS_DATA` from the kernel; the add-on can't override them. With `owner_only: true`, its MCP servers go only to
+the owner's assistants, never to team assistants or Office roles. Example in `tenants/example/addon-example/`.
 
 An add-on can also bring Hermes plugins, in `hermes.plugins`: a list of folders, each with a `plugin.yaml` (with a
 `name`) and an `__init__.py`. The kernel copies each folder to `plugins/<name>/` in the Hermes home and in each

@@ -1,8 +1,21 @@
-# Expenses add-on (in development)
+# Expenses add-on
 
-Personal spending from the documents you send to the bot: statements, card bills, receipts and invoices, classified and
-shown in a dashboard with drill-down. It can't be installed yet: the reader, the local database, the classification and
-the totals work from the command line; the bot and the dashboard come next.
+Personal spending from the bank statements and card bills you send to the bot, classified and added up by month. Reads
+Nubank's OFX exports; receipts, invoices, PDF files and the visual dashboard come next.
+
+```sh
+./bootstrap.sh --apply --addon expenses
+```
+
+Then send the OFX file to your assistant in a private chat, or ask "how much did I spend on restaurants in March?".
+
+- `expenses_mcp.py` is the MCP server; `skills/expenses` tells the assistant how to use it. Only the owner's assistants
+  get the server (`owner_only`), never team assistants or Office roles.
+- An account the database hasn't seen is not stored until you say whose it is, so a company statement stays out.
+- Company documents belong to the company's finance skill, if there is one. When it isn't clear, the assistant asks.
+- The assistant suggests categories; a rule is only saved after you confirm it.
+
+## Command line
 
 `ofx_reader.py` reads Nubank's OFX exports (checking account statement and credit card bill), types each entry and
 checks that the bill adds up. When `problems` is not empty, the file must not be stored.

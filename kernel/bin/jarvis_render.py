@@ -296,7 +296,8 @@ class AddonError(Exception):
 
 def addon_schema(schema: dict) -> dict:
     """Esquema do addon.yaml: as mesmas regras do jarvis.yaml para mcp, skills e segredos, mais os plugins do
-    Hermes (`hermes.plugins`: pastas com plugin.yaml e __init__.py), que só um add-on traz."""
+    Hermes (`hermes.plugins`: pastas com plugin.yaml e __init__.py) e `owner_only` (os MCPs ficam só com o dono), que
+    só um add-on traz."""
     p = schema["properties"]
     hermes = {"type": "object", "additionalProperties": False,
               "properties": {"plugins": {"type": "array", "items": {"type": "string", "minLength": 1}}}}
@@ -306,7 +307,7 @@ def addon_schema(schema: dict) -> dict:
     status = {"enum": [jarvis_addons.AVAILABLE, jarvis_addons.DEVELOPMENT]}
     return {"type": "object", "required": ["addon"], "additionalProperties": False, "$defs": schema.get("$defs", {}),
             "properties": {"addon": {"type": "string", "pattern": ADDON_NAME_RE}, "title": text, "description": text, "status": status,
-                           "mcp": p["mcp"], "skills": p["skills"], "secrets": p["secrets"], "hermes": hermes}}
+                           "owner_only": {"type": "boolean"}, "mcp": p["mcp"], "skills": p["skills"], "secrets": p["secrets"], "hermes": hermes}}
 
 
 def read_hermes_plugin(addon: str, folder: Path) -> dict:
@@ -350,7 +351,7 @@ def read_addon(path: Path, schema: dict) -> dict:
             raise AddonError(f"add-on {d['addon']}: pack de skills não encontrado: {pack}")
     mcp = []
     for m in d.get("mcp", []) or []:
-        m = dict(m, _addon=d["addon"])
+        m = dict(m, _addon=d["addon"], _owner_only=bool(d.get("owner_only")))
         if m.get("command"):
             m["command"] = _rel_addon(base, m["command"])
         if m.get("args"):
@@ -510,7 +511,8 @@ def remove_stale_assistants(w: "Writer", home: Path, current: list[str]) -> None
 
 
 def render_assistants(w: "Writer", home: Path, data: dict, assistants: list[dict], values: dict[str, str],
-                       tenant: str, vault_path: str, hermes_mcp: dict, skills_ok: set[str]) -> int:
+                       tenant: str, vault_path: str, hermes_mcp: dict, skills_ok: set[str],
+                       owner_only: set[str]) -> int:
     hermes_cfg = data.get("hermes") or {}
     names: list[str] = []
     catalog: list[dict] = []
@@ -577,9 +579,11 @@ def render_assistants(w: "Writer", home: Path, data: dict, assistants: list[dict
         tg["unauthorized_dm_decline_message"] = decline_message
         cfg["unauthorized_dm_behavior"] = "decline"
         cfg["unauthorized_dm_decline_message"] = decline_message
-        # MCPs: o dono e a equipe veem os do tenant (o cérebro entre eles); cliente e rotinas, nenhum
-        if kind in ("owner", "team") and hermes_mcp:
-            cfg["mcp_servers"] = hermes_mcp
+        # MCPs: o dono e a equipe veem os do tenant (o cérebro entre eles); cliente e rotinas, nenhum.
+        # Os de um add-on com `owner_only` (finanças pessoais, por exemplo) não vão para a equipe
+        visible = {n: m for n, m in hermes_mcp.items() if kind == "owner" or n not in owner_only}
+        if kind in ("owner", "team") and visible:
+            cfg["mcp_servers"] = visible
         env = [f"{CHANNELS[channel]['token']}={token}"] if CHANNELS[channel]["token"] else []
         if channel == "telegram":
             cfg["telegram"] = tg
@@ -1031,8 +1035,9 @@ def main() -> int:
 
     # ---- assistentes do Telegram (papel core): um perfil isolado do Hermes por assistente. O render escreve
     # o que o perfil deve ter (config, variáveis, persona, skills); o bootstrap cria o perfil e aplica.
+    owner_only = {m["name"] for m in tenant_mcp if m.get("_owner_only")}
     if "core" in roles and assistants:
-        rc = render_assistants(w, home, data, assistants, values, tenant, vault_path, hermes_mcp if "core" in roles or hermes_cfg else {}, installed_skills_hint(kernel, tenant_dir, data))
+        rc = render_assistants(w, home, data, assistants, values, tenant, vault_path, hermes_mcp if "core" in roles or hermes_cfg else {}, installed_skills_hint(kernel, tenant_dir, data), owner_only)
         if rc:
             return rc
     elif not args.dry_run and (home / "render" / "hermes" / "assistants.json").exists():
@@ -1053,7 +1058,7 @@ def main() -> int:
             cfg_position: dict = {"model": m_position, "platform_toolsets": {"cli": tools}}
             if fb_position:
                 cfg_position["fallback_model"] = fb_position
-            mcp_position = dict(hermes_mcp)
+            mcp_position = {n: m for n, m in hermes_mcp.items() if n not in owner_only}
             # o servidor MCP não herda o ambiente do heartbeat: as credenciais da execução (chave do agente, id da
             # execução e da tarefa) entram por ${VAR}, que o Hermes expande ao carregar a config dentro do heartbeat.
             # Com elas, entregar/request_approval são do próprio agente e não acordam o cargo de novo.

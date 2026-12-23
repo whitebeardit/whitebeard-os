@@ -1,0 +1,241 @@
+#!/usr/bin/env python3
+"""expenses_mcp.py — servidor MCP (stdio) do add-on expenses: as ferramentas com que o assistente do dono importa os
+arquivos, classifica e responde quanto foi gasto. Só biblioteca padrão.
+
+Os dados ficam em $JARVIS_DATA/expenses. Todo valor sai pronto para mostrar ("R$ 1.234,56"), porque quem lê é um modelo
+de linguagem e ele não deve somar nem converter nada.
+"""
+from __future__ import annotations
+
+import json
+import re
+import sqlite3
+import sys
+from datetime import date
+from pathlib import Path
+
+import ofx_reader
+from ofx_reader import OfxError
+from report import BASES, Report
+from store import METHODS, OWNER, UNCATEGORIZED, Store, StoreError, data_dir
+
+MAX_ROWS = 50
+TEXT, NUMBER = {"type": "string"}, {"type": "integer"}
+PATH = {**TEXT, "description": "grupo ou categoria, ex.: food ou food.restaurants"}
+MONTH = {**TEXT, "description": "AAAA-MM; sem ele, o período inteiro"}
+BASIS = {**TEXT, "enum": list(BASES), "description": "cash (padrão): quando o dinheiro saiu; accrual: a compra inteira no dia em que foi feita"}
+MEMBER = {**TEXT, "description": f"de quem é: {OWNER} para o dono, ou o primeiro nome da pessoa da família"}
+LIMIT = {**NUMBER, "minimum": 1, "maximum": MAX_ROWS}
+
+
+def money(value: int) -> str:
+    whole, part = divmod(abs(value), 100)
+    return f"{'-' if value < 0 else ''}R$ {whole:,}".replace(",", ".") + f",{part:02d}"
+
+
+def check_month(month: str | None) -> str | None:
+    if month is None:
+        return None
+    if not re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])", month):
+        raise StoreError("mês inválido: use AAAA-MM")
+    return month
+
+
+def check_path(store: Store, path: str | None) -> str | None:
+    if path is not None and path not in store.taxonomy.labels:
+        raise StoreError(f"categoria desconhecida: {path} (veja list_categories)")
+    return path
+
+
+def import_file(store: Store, path: str, due: str | None = None, member: str | None = None) -> dict:
+    file = Path(path).expanduser()
+    if file.suffix.lower() != ".ofx":
+        raise StoreError("por enquanto só leio OFX (extrato ou fatura exportados pelo banco)")
+    st = ofx_reader.read(file)
+    known = store.db.execute(
+        "SELECT a.member FROM accounts a WHERE a.source = ? AND a.bank_id = ? AND a.number = ?"
+        " AND EXISTS (SELECT 1 FROM statements s WHERE s.account_id = a.id)", (st.source, st.bank_id, st.account_id)).fetchone()
+    if not known and not member and not st.problems:
+        # é aqui que uma conta da empresa fica de fora: nada entra sem a pessoa dizer de quem é
+        return {"status": "new_account", "stored": False, "source": st.source, "start": st.start.isoformat(), "end": st.end.isoformat(),
+                "entries": len(st.entries), "ask": "Esta conta é nova: é pessoal ou da empresa? Se for pessoal, de quem é?",
+                "next": "pessoal: chame de novo com member; da empresa: não importe"}
+    result = store.import_file(file, date.fromisoformat(due) if due else None, member)
+    rows = store.db.execute(
+        "SELECT s.due, s.due_estimated, a.member FROM statements s JOIN accounts a ON a.id = s.account_id WHERE s.document_id = ?",
+        (result["document"],)).fetchone()
+    if rows:
+        result["member"] = rows["member"]
+        if rows["due"]:
+            result.update(due=rows["due"], due_estimated=bool(rows["due_estimated"]))
+    return {**result, "pending": list_pending(store, 5), "missing_bills": missing_bills(store)["missing"]}
+
+
+def undo_import(store: Store, document: int) -> dict:
+    return store.undo_import(document)
+
+
+def list_documents(store: Store) -> dict:
+    rows = store.db.execute(
+        "SELECT d.id AS document, d.name, d.imported_at, a.source, a.member, s.start, s.end, s.due FROM documents d"
+        " LEFT JOIN statements s ON s.document_id = d.id LEFT JOIN accounts a ON a.id = s.account_id"
+        " WHERE d.undone = 0 ORDER BY d.position DESC")
+    return {"documents": [dict(r) for r in rows]}
+
+
+def list_pending(store: Store, limit: int = 10) -> dict:
+    rows = store.pending()
+    return {"names": len(rows), "entries": sum(r["entries"] for r in rows), "shown": min(limit, len(rows)),
+            "rows": [{"name": r["merchant"], **{k: v for k, v in r.items() if k != "merchant"}, "total": money(r["total"])}
+                     for r in rows[:limit]]}
+
+
+def list_categories(store: Store) -> dict:
+    return {"categories": {k: v for k, v in store.taxonomy.labels.items() if k != UNCATEGORIZED}}
+
+
+def add_rule(store: Store, pattern: str, category: str, member: str | None = None, method: str | None = None,
+             direction: str | None = None) -> dict:
+    result = store.add_rule(pattern, category, member, method, direction)
+    names = store.db.execute("SELECT DISTINCT merchant FROM entries WHERE decided_by = ? ORDER BY merchant LIMIT 10",
+                             (f"rule:{result['rule']}",))
+    return {**result, "label": store.taxonomy.labels[category], "names": [r[0] for r in names]}
+
+
+def remove_rule(store: Store, rule: int) -> dict:
+    store.remove_rule(rule)
+    return {"rule": rule, "status": "removed"}
+
+
+def list_rules(store: Store) -> dict:
+    return {"rules": [dict(r) for r in store.db.execute(
+        "SELECT id AS rule, pattern, category, member, method, direction FROM rules ORDER BY id")]}
+
+
+def classify_entry(store: Store, entry: str, category: str, member: str | None = None) -> dict:
+    store.classify_entry(entry, category, member)
+    return {"entry": entry, "category": category, "label": store.taxonomy.labels[category]}
+
+
+def spending_report(store: Store, month: str | None = None, path: str | None = None, basis: str = "cash",
+                    member: str | None = None) -> dict:
+    s = Report(store).summary(basis, check_month(month), check_path(store, path), member)
+    out = {**s, "total": money(s["total"]), "forecast": money(s["forecast"]), "names": len(s["rows"]), "rows": [
+        {**r, "total": money(r["total"]), "forecast": money(r["forecast"]),
+         "share": f"{100 * r['total'] / s['total']:.0f}%" if s["total"] > 0 else None} for r in s["rows"][:MAX_ROWS]]}
+    if s["undetailed"]:
+        out["undetailed"] = {"card_bills": money(s["undetailed"]["card_bills"]),
+                             "family": {m: money(v) for m, v in s["undetailed"]["family"].items()}}
+    return out
+
+
+def list_entries(store: Store, month: str | None = None, path: str | None = None, basis: str = "cash",
+                 member: str | None = None, name: str | None = None, limit: int = 20) -> dict:
+    items = Report(store).items(basis, check_month(month), check_path(store, path), member)
+    if name:
+        items = [i for i in items if name.casefold() in i.merchant.casefold()]
+    items.sort(key=lambda i: (-i.amount, i.day, i.entry))
+    return {"total": money(sum(i.amount for i in items)), "entries": len(items), "shown": min(limit, len(items)), "rows": [
+        {"entry": i.entry, "day": i.day.isoformat(), "name": i.merchant, "amount": money(i.amount), "category": i.category,
+         "label": store.taxonomy.labels[i.category], "member": i.member, "method": i.method, "forecast": i.forecast}
+        for i in items[:limit]]}
+
+
+def missing_bills(store: Store) -> dict:
+    return {"missing": [{"start": g["start"], "end": g["end"]} for g in Report(store).gaps()]}
+
+
+# nome → (função, descrição, parâmetros, obrigatórios)
+TOOLS = {
+    "import_file": (import_file, "Importa um extrato ou uma fatura em OFX, pelo caminho do arquivo recebido. Conta nova: "
+                    "devolve status new_account sem gravar nada, para perguntar de quem é. O mesmo arquivo duas vezes não muda nada.",
+                    {"path": {**TEXT, "description": "caminho do arquivo neste computador"},
+                     "due": {**TEXT, "description": "vencimento da fatura, AAAA-MM-DD, se a pessoa informou"}, "member": MEMBER}, ["path"]),
+    "undo_import": (undo_import, "Desfaz uma importação. As regras e as escolhas da pessoa continuam.", {"document": NUMBER}, ["document"]),
+    "list_documents": (list_documents, "Os arquivos importados, do mais novo para o mais antigo, com o número que undo_import usa.", {}, []),
+    "list_pending": (list_pending, "O que falta classificar, junto por nome, do maior valor para o menor.", {"limit": LIMIT}, []),
+    "list_categories": (list_categories, "Todas as categorias: o identificador e o nome para mostrar.", {}, []),
+    "add_rule": (add_rule, "Cria uma regra: todo lançamento com este texto no nome vai para a categoria, agora e nos próximos "
+                 "arquivos. Só depois de a pessoa confirmar. Confira em `names` o que a regra pegou.",
+                 {"pattern": {**TEXT, "description": "palavras inteiras do nome; * no fim aceita a continuação da palavra"},
+                  "category": {**TEXT, "description": "identificador completo, ex.: food.restaurants"}, "member": MEMBER,
+                  "method": {**TEXT, "enum": list(METHODS)},
+                  "direction": {**TEXT, "enum": ["in", "out"], "description": "in: entrou dinheiro; out: saiu"}}, ["pattern", "category"]),
+    "remove_rule": (remove_rule, "Apaga uma regra, pelo número.", {"rule": NUMBER}, ["rule"]),
+    "list_rules": (list_rules, "As regras da pessoa.", {}, []),
+    "classify_entry": (classify_entry, "Classifica um lançamento só, sem criar regra. Só depois de a pessoa confirmar.",
+                       {"entry": {**TEXT, "description": "o `entry` de list_entries ou o `example` de list_pending"},
+                        "category": {**TEXT, "description": "identificador completo, ex.: food.restaurants"}, "member": MEMBER},
+                       ["entry", "category"]),
+    "spending_report": (spending_report, "Total gasto e a divisão um nível abaixo de `path`: grupos, depois categorias, depois nomes. "
+                        "`forecast` é a parte ainda não paga; `undetailed` saiu da conta mas não está no total.",
+                        {"month": MONTH, "path": PATH, "basis": BASIS, "member": MEMBER}, []),
+    "list_entries": (list_entries, "As compras, uma a uma, da maior para a menor: o último nível do detalhe.",
+                     {"month": MONTH, "path": PATH, "basis": BASIS, "member": MEMBER,
+                      "name": {**TEXT, "description": "parte do nome do estabelecimento"}, "limit": LIMIT}, []),
+    "missing_bills": (missing_bills, "Períodos sem fatura entre duas faturas importadas do mesmo cartão.", {}, []),
+}
+
+
+def check_arguments(name: str, args: object) -> dict:
+    _, _, props, required = TOOLS[name]
+    if not isinstance(args, dict):
+        raise StoreError("argumentos inválidos")
+    args = {k: v for k, v in args.items() if v is not None and v != ""}
+    for k, v in args.items():
+        if k not in props:
+            raise StoreError(f"argumento desconhecido: {k}")
+        spec = props[k]
+        if spec["type"] == "integer" and (type(v) is not int or not spec.get("minimum", v) <= v <= spec.get("maximum", v)):
+            raise StoreError(f"{k}: número inteiro" + (f" de {spec['minimum']} a {spec['maximum']}" if "maximum" in spec else ""))
+        if spec["type"] == "string" and (not isinstance(v, str) or v not in spec.get("enum", [v])):
+            raise StoreError(f"{k}: valor inválido")
+    if missing := [k for k in required if k not in args]:
+        raise StoreError(f"falta {', '.join(missing)}")
+    return args
+
+
+def call(name: str, args: object) -> dict:
+    if name not in TOOLS:
+        raise StoreError(f"ferramenta desconhecida: {name}")
+    args = check_arguments(name, args)
+    with Store(data_dir()) as store:
+        return TOOLS[name][0](store, **args)
+
+
+def handle(req: dict) -> dict | None:
+    method, params = req.get("method"), req.get("params") or {}
+    if req.get("id") is None:
+        return None
+    if method == "initialize":
+        result = {"protocolVersion": params.get("protocolVersion") or "2025-06-18", "capabilities": {"tools": {}},
+                  "serverInfo": {"name": "expenses", "version": "0.1"}}
+    elif method == "ping":
+        result = {}
+    elif method == "tools/list":
+        result = {"tools": [{"name": n, "description": d, "inputSchema": {
+            "type": "object", "properties": p, "required": r, "additionalProperties": False}} for n, (_, d, p, r) in TOOLS.items()]}
+    elif method == "tools/call":
+        try:
+            text, failed = json.dumps(call(params.get("name"), params.get("arguments") or {}), ensure_ascii=False), False
+        except (StoreError, OfxError, ValueError, OSError, sqlite3.Error) as e:
+            text, failed = f"erro: {e}", True
+        result = {"content": [{"type": "text", "text": text}], "isError": failed}
+    else:
+        return {"jsonrpc": "2.0", "id": req["id"], "error": {"code": -32601, "message": f"método desconhecido: {method}"}}
+    return {"jsonrpc": "2.0", "id": req["id"], "result": result}
+
+
+def main() -> int:
+    for line in sys.stdin:
+        try:
+            req = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(req, dict) and (answer := handle(req)):
+            print(json.dumps(answer, ensure_ascii=False), flush=True)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

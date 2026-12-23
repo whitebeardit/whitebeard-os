@@ -408,7 +408,7 @@ dele; ali sai só o texto final da entrega); valem na hora, sem colocar em uso. 
 
 | Nome | O que faz | Situação |
 |---|---|---|
-| `expenses` | Lê extratos e faturas, classifica os gastos pessoais e mostra para onde vai o dinheiro | em desenvolvimento |
+| `expenses` | Lê extratos e faturas, classifica os gastos pessoais e mostra para onde vai o dinheiro | disponível |
 
 ```sh
 ./bootstrap.sh --list-addons                    # não altera nada
@@ -442,7 +442,8 @@ O `addon.yaml` tem um nome (`addon`, com minúsculas, números e hífen) e os me
 partir da pasta do add-on. Um MCP ou uma skill do add-on não pode repetir um nome que já existe no kernel, no tenant
 ou em outro add-on: o render recusa e não altera nada. `--addon` pode ser repetido. Os add-ons ligados ficam em
 `$JARVIS_HOME/addons.json`. Os MCPs stdio de um add-on recebem `JARVIS_TENANT` e `JARVIS_DATA` do kernel; o add-on não
-os troca. Exemplo em `tenants/example/addon-example/`.
+os troca. Com `owner_only: true`, os MCPs dele ficam só com os assistentes do dono, nunca com os da equipe nem com os
+cargos do Escritório. Exemplo em `tenants/example/addon-example/`.
 
 Um add-on também pode trazer plugins do Hermes, em `hermes.plugins`: uma lista de pastas, cada uma com `plugin.yaml`
 (com `name`) e `__init__.py`. O kernel copia cada pasta para `plugins/<nome>/` no home do Hermes e no perfil de cada

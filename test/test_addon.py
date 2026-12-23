@@ -151,6 +151,19 @@ class AddonTest(unittest.TestCase):
         # MCP do tenant não muda
         self.assertNotIn("JARVIS_TENANT", self.hermes_mcp().get("example_tools", {}).get("env", {}))
 
+    # ------------------------------------------------------------ A12
+    def test_a12_owner_only_mcp_stays_with_the_owner(self) -> None:
+        self.ok("--addon", str(self.addon("private", "owner_only: true\n", mcp="private_mcp")),
+                "--addon", str(self.addon("shared", mcp="shared_mcp")))
+        self.assertIn("private_mcp", self.hermes_mcp())
+        hermes = self.home / "render" / "hermes"
+        others = [p for kind in ("assistants", "positions") for p in sorted((hermes / kind).glob("*/config.yaml"))]
+        texts = {p.parent.name: p.read_text(encoding="utf-8") for p in others}
+        self.assertIn("shared_mcp", texts["support"])
+        self.assertTrue(any("shared_mcp" in p.read_text(encoding="utf-8") for p in (hermes / "positions").glob("*/config.yaml")))
+        for name, text in texts.items():
+            self.assertNotIn("private_mcp", text, name)
+
     # ------------------------------------------------------------ A2
     def test_a2_idempotent(self) -> None:
         self.ok("--addon", str(EXAMPLE_ADDON))

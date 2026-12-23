@@ -76,6 +76,16 @@ def normalize(text: str) -> str:
     return " ".join(re.sub(r"[^\w&.]+", " ", text).split())
 
 
+def member_key(name: str | None) -> str | None:
+    """"Maria Eduarda" e "maria_eduarda" são a mesma pessoa: senão a fatura dela não explica o dinheiro enviado a ela."""
+    if name is None:
+        return None
+    key = re.sub(r"\W+", "_", normalize(name)).strip("_")
+    if not key:
+        raise StoreError("nome de pessoa inválido")
+    return key
+
+
 def matches(pattern: str, text: str) -> bool:
     """Palavras inteiras em qualquer ponto do texto; `*` no fim aceita a continuação da palavra."""
     prefix = pattern.endswith("*")
@@ -149,7 +159,7 @@ class Store:
     # --- arquivos -------------------------------------------------------------------------------------------------
 
     def import_file(self, path: str | Path, due: date | None = None, member: str | None = None) -> dict:
-        path = Path(path)
+        path, member = Path(path), member_key(member)
         with open(path, "rb") as f:
             raw = f.read(ofx_reader.MAX_BYTES + 1)
         st = ofx_reader.parse(raw)
@@ -257,6 +267,7 @@ class Store:
         if method not in (None, *METHODS) or direction not in (None, "in", "out"):
             raise StoreError("forma de pagamento ou sentido desconhecido")
         self.taxonomy.require(category)
+        member = member_key(member)
         with self.transaction():
             self.db.execute("DELETE FROM rules WHERE pattern = ? AND method IS ? AND direction IS ?", (pattern, method, direction))
             rule = self.db.execute("INSERT INTO rules (pattern, category, member, method, direction, created_at) VALUES (?, ?, ?, ?, ?, ?)",
@@ -273,6 +284,7 @@ class Store:
 
     def classify_entry(self, id_: str, category: str, member: str | None = None) -> None:
         self.taxonomy.require(category)
+        member = member_key(member)
         if not self.db.execute("SELECT 1 FROM entries WHERE id = ?", (id_,)).fetchone():
             raise StoreError(f"não há lançamento {id_}")
         with self.transaction():

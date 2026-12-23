@@ -12,7 +12,7 @@ from collections import defaultdict
 from dataclasses import dataclass
 from datetime import date, timedelta
 
-from store import UNCATEGORIZED, Store
+from store import UNCATEGORIZED, Store, member_key
 
 BASES = ("cash", "accrual")
 PAYMENT_WINDOW = 45  # dias depois do fechamento em que um pagamento do extrato ainda pode ser desta fatura
@@ -136,6 +136,7 @@ class Report:
     def items(self, basis: str = "cash", month: str | None = None, path: str | None = None, member: str | None = None) -> list[Item]:
         if basis not in BASES:
             raise ValueError(f"visão desconhecida: {basis}")
+        member = member_key(member)
         return [i for i in getattr(self, basis)()
                 if (not month or i.day.strftime("%Y-%m") == month) and (not member or i.member == member)
                 and (not path or i.category == path or i.category.startswith(path + "."))]

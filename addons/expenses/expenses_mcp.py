@@ -61,7 +61,8 @@ def import_file(store: Store, path: str, due: str | None = None, member: str | N
         # é aqui que uma conta da empresa fica de fora: nada entra sem a pessoa dizer de quem é
         return {"status": "new_account", "stored": False, "source": st.source, "start": st.start.isoformat(), "end": st.end.isoformat(),
                 "entries": len(st.entries), "ask": "Esta conta é nova: é pessoal ou da empresa? Se for pessoal, de quem é?",
-                "next": "pessoal: chame de novo com member; da empresa: não importe"}
+                "next": "PARE: faça a pergunta e espere a resposta. Não suponha que é do dono, mesmo que ele tenha enviado o arquivo. "
+                        "Depois: pessoal, chame de novo com member; da empresa, não importe"}
     result = store.import_file(file, date.fromisoformat(due) if due else None, member)
     rows = store.db.execute(
         "SELECT s.due, s.due_estimated, a.member FROM statements s JOIN accounts a ON a.id = s.account_id WHERE s.document_id = ?",
@@ -152,7 +153,9 @@ TOOLS = {
     "import_file": (import_file, "Importa um extrato ou uma fatura em OFX, pelo caminho do arquivo recebido. Conta nova: "
                     "devolve status new_account sem gravar nada, para perguntar de quem é. O mesmo arquivo duas vezes não muda nada.",
                     {"path": {**TEXT, "description": "caminho do arquivo neste computador"},
-                     "due": {**TEXT, "description": "vencimento da fatura, AAAA-MM-DD, se a pessoa informou"}, "member": MEMBER}, ["path"]),
+                     "due": {**TEXT, "description": "vencimento da fatura, AAAA-MM-DD, se a pessoa informou"},
+                     "member": {**TEXT, "description": "de quem é a conta, só como a pessoa respondeu nesta conversa; nunca suponha. "
+                                f"{OWNER} para o dono, ou o primeiro nome da pessoa da família"}}, ["path"]),
     "undo_import": (undo_import, "Desfaz uma importação. As regras e as escolhas da pessoa continuam.", {"document": NUMBER}, ["document"]),
     "list_documents": (list_documents, "Os arquivos importados, do mais novo para o mais antigo, com o número que undo_import usa.", {}, []),
     "list_pending": (list_pending, "O que falta classificar, junto por nome, do maior valor para o menor.", {"limit": LIMIT}, []),

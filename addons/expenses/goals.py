@@ -14,6 +14,8 @@ from store import UNCATEGORIZED, Store, StoreError, now
 TOTAL = "total"  # meta para o gasto inteiro da casa
 WORK = "work"  # custo do trabalho de alguém da família: aparece no gasto, mas não na meta do total
 NEAR = 80  # por cento
+ABOVE = 130  # por cento do costume: daí em diante o grupo aparece como acima
+WORTH = 10000  # centavos: diferença menor que isso não vale um aviso
 LEVELS = ("ok", "near", "over")
 
 
@@ -49,7 +51,7 @@ def progress(store: Store, month: str) -> list[dict]:
     for g in store.db.execute("SELECT category, amount FROM goals ORDER BY category = 'total' DESC, category"):
         path, goal = g["category"], g["amount"]
         spent = sum(i.amount for i in items if (path == TOTAL and not i.category.startswith(WORK + ".")) or i.category == path or i.category.startswith(path + "."))
-        level = "over" if spent >= goal else "near" if spent * 100 >= goal * NEAR else "ok"
+        level = level_of(spent, goal)
         rows.append({"category": path, "label": "Total da família" if path == TOTAL else store.taxonomy.labels[path],
                      "goal": goal, "spent": spent, "left": goal - spent, "percent": spent * 100 // goal, "level": level})
     return rows
@@ -107,3 +109,59 @@ def history(store: Store, months: int, today: date | None = None) -> dict:
              "months": {m: v.get(m, 0) for m in names}} for g, v in spent.items()]
     return {"months": [{"month": m, "complete": is_covered(store, m)} for m in names],
             "rows": sorted(rows, key=lambda r: (-r["average"], r["category"]))}
+
+
+def level_of(spent: int, goal: int) -> str:
+    return "over" if spent >= goal else "near" if spent * 100 >= goal * NEAR else "ok"
+
+
+def open_day(store: Store, month: str) -> tuple[int, int] | None:
+    """(dia até onde há dados, dias do mês) quando o mês ainda está aberto; None quando já fechou ou não tem dados."""
+    until = max((d["until"] for d in data_until(store)), default="")
+    days = calendar.monthrange(int(month[:4]), int(month[5:]))[1]
+    return (int(until[8:]), days) if until[:7] == month and int(until[8:]) < days else None
+
+
+def pace(store: Store, month: str, rows: list[dict]) -> dict | None:
+    """Ritmo de cada meta no mês aberto: quanto era esperado até o último dia com dados e onde o mês fecha nesse passo.
+
+    A projeção é uma regra de três. Serve para gasto espalhado pelo mês (mercado, transporte); para conta paga de uma vez
+    (escola, plano de saúde) ela erra, e o assistente precisa dizer que é estimativa.
+    """
+    if not (found := open_day(store, month)):
+        return None
+    day, days = found
+    for r in rows:
+        r["expected"], r["projection"] = r["goal"] * day // days, r["spent"] * days // day
+        r["projected_level"] = level_of(r["projection"], r["goal"])
+    return {"day": f"{month}-{day:02d}", "days_left": days - day}
+
+
+def trends(store: Store, month: str, months: int = 3) -> dict:
+    """O mês contra a média dos meses anteriores, por grupo, e os nomes que apareceram agora."""
+    first = date.fromisoformat(month + "-01")
+    names = [add_months(first, -n).strftime("%Y-%m") for n in range(months, 0, -1)]
+    now_by, before_by, seen, fresh = {}, {}, set(), {}
+    for i in Report(store).items("monthly"):
+        m, group = i.day.strftime("%Y-%m"), i.category.split(".")[0]
+        if m in names:
+            before_by[group] = before_by.get(group, 0) + i.amount
+            seen.add(i.merchant.casefold())
+        elif m == month:
+            now_by[group] = now_by.get(group, 0) + i.amount
+            f = fresh.setdefault(i.merchant.casefold(), {"name": i.merchant, "category": i.category, "total": 0, "entries": 0})
+            f["total"] += i.amount
+            f["entries"] += 1
+    day, days = open_day(store, month) or (1, 1)
+    rows = []
+    for g in set(now_by) | set(before_by):
+        spent, average = now_by.get(g, 0), before_by.get(g, 0) // months
+        usual = average * day // days  # no mês aberto, a média vale só até o dia com dados
+        rows.append({"category": g, "label": store.taxonomy.labels[g], "spent": spent, "average": average, "usual": usual,
+                     "change": spent - usual, "above": spent - usual >= WORTH and spent * 100 >= usual * ABOVE})
+    new = sorted((f for k, f in fresh.items() if k not in seen and f["total"] >= WORTH), key=lambda f: (-f["total"], f["name"]))
+    return {"month": month, "open": days > 1, **({"day": f"{month}-{day:02d}"} if days > 1 else {}),
+            "months": [{"month": m, "complete": is_covered(store, m)} for m in names],
+            "total": sum(now_by.values()), "average": sum(before_by.values()) // months,
+            "rows": sorted(rows, key=lambda r: (-r["change"], r["category"])),
+            "new_names": [{**f, "label": store.taxonomy.labels[f["category"]]} for f in new[:5]]}

@@ -7,6 +7,7 @@ import sys
 import tempfile
 import time
 import unittest
+from datetime import date
 from pathlib import Path
 from unittest import mock
 
@@ -45,6 +46,16 @@ class ExpensesDashboardTest(unittest.TestCase):
             self.assertIn(text, page)
         with mock.patch.dict(os.environ, {"EXPENSES_OWNER_NAME": "Beltrano"}):
             self.assertIn("Beltrano", dashboard.build(self.store, "2026-02"))
+
+    def test_ed1_accounts_block_says_until_when_there_is_data(self) -> None:
+        for still in (False, True):
+            page = dashboard.build(self.store, "2026-02", still)
+            for text in ("Contas", "Cartão de Titular", "Conta de Titular", "sem arquivo novo há"):
+                self.assertIn(text, page)
+        fresh = goals.accounts(self.store, date(2026, 3, 5))
+        self.assertEqual([(a["source"], a["state"], a["days_behind"]) for a in fresh], [("card", "ok", 7), ("bank", "ok", 5)])
+        late = goals.accounts(self.store, date(2026, 3, 20))
+        self.assertEqual([a["state"] for a in late], ["ok", "late"])  # a conta atrasa em 10 dias; o cartão, só depois de 40
 
     def test_ed2_income_never_appears(self) -> None:
         for still in (False, True):

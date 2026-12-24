@@ -1,4 +1,4 @@
-"""Servidor MCP do add-on expenses (EM1–EM13), falando pelo stdio como o Hermes fala. Todos os dados são inventados."""
+"""Servidor MCP do add-on expenses (EM1–EM20), falando pelo stdio como o Hermes fala. Todos os dados são inventados."""
 from __future__ import annotations
 
 import json
@@ -164,7 +164,7 @@ class ExpensesMcpTest(unittest.TestCase):
         labels = self.tool("list_categories")["categories"]
         for category in re.findall(r"`((?:non_spending|food)\.\w+)`", text):
             self.assertIn(category, labels)
-        fields = {"new_account", "already_imported", "due_estimated", "missing_bills", "goal_alerts", "data_until", "basis_label", "already_added", "not_in_statement", "projected_level", "new_names", "monthly_total", "previous_amount", "last_amount"}
+        fields = {"new_account", "already_imported", "due_estimated", "missing_bills", "goal_alerts", "data_until", "basis_label", "already_added", "not_in_statement", "projected_level", "new_names", "monthly_total", "previous_amount", "last_amount", "same_name", "to_suggest", "days_behind"}
         self.assertLessEqual(set(re.findall(r"`([a-z]+_[a-z_]+)`", text)), set(TOOLS) | fields)
 
     def test_em10_goal_warns_once_when_it_is_crossed(self) -> None:
@@ -316,6 +316,71 @@ class ExpensesMcpTest(unittest.TestCase):
         self.assertIn("fatura", self.refused("add_receipt", **{**new, "payee": "Fatura do cartão Nubank"}))
         self.refused("add_receipt", **{**new, "date": "2999-01-01"})
         self.refused("add_receipt", **{**new, "date": "20/02/2026"})
+
+    def second_bill(self) -> None:
+        self.load()
+        self.bills(("2026-04-05", "20260226", "20260326", [row("20260310", "-40.00", "Loja Misteriosa", fitid("20260310", 3)),
+                                                           row("20260311", "-22.00", "Posto Inventado", fitid("20260311", 4))], "-62.00"))
+
+    def test_em18_fixing_one_purchase_offers_the_rule(self) -> None:
+        self.second_bill()
+        entry = next(r["example"] for r in self.tool("list_pending")["rows"] if r["name"] == "Loja Misteriosa")
+        same = self.tool("classify_entry", entry=entry, category="shopping.home_decor")["same_name"]
+        self.assertEqual((same["name"], same["entries"], same["applied"]), ("Loja Misteriosa", 1, False))
+        self.assertIn(same["total"], ("R$ 40,00", "R$ 65,50"))  # a outra compra da loja, seja qual for a do exemplo
+        self.assertEqual(self.tool("list_rules")["rules"], [])
+        done = self.tool("classify_entry", entry=entry, category="shopping.home_decor", same_name=True)["same_name"]
+        self.assertEqual((done["applied"], done["entries"]), (True, 1))
+        self.assertEqual([r["name"] for r in self.tool("list_pending")["rows"]], ["Bistro Ficticio"])
+        rule = self.tool("list_rules")["rules"][0]
+        self.assertEqual((rule["pattern"], rule["method"], rule["direction"], rule["suggested"]), ("loja misteriosa", "credit_card", "out", False))
+        # nome que só aparece uma vez não oferece regra
+        only = self.tool("list_pending")["rows"][0]["example"]
+        self.assertNotIn("same_name", self.tool("classify_entry", entry=only, category="food.restaurants"))
+        self.assertIn("true ou false", self.refused("classify_entry", entry=only, category="food.restaurants", same_name="sim"))
+
+    def test_em19_assistant_classifies_clear_names_and_the_person_can_refuse(self) -> None:
+        self.assertEqual([r["name"] for r in self.load()["to_suggest"]["rows"]], ["Bistro Ficticio", "Loja Misteriosa"])
+        self.second_bill()
+        r = self.tool("suggest_rule", pattern="bistro", category="food.restaurants")
+        self.assertEqual((r["entries"], r["names"], r["suggested"]), (1, ["Bistro Ficticio"], True))
+        self.assertEqual([(x["pattern"], x["total"], x["label"]) for x in self.tool("list_suggestions")["rows"]],
+                         [("bistro", "R$ 1.234,50", "Restaurantes e bares")])
+        self.assertTrue(self.tool("list_rules")["rules"][0]["suggested"])
+        # não cria nada se não pegar lançamento sem categoria, se mudar o que já tem categoria, ou para renda e transferência
+        self.assertIn("nenhum", self.refused("suggest_rule", pattern="inexistente", category="food.restaurants"))
+        self.assertIn("já têm categoria", self.refused("suggest_rule", pattern="inventado", category="food.restaurants"))  # o posto
+        self.assertIn("pergunte", self.refused("suggest_rule", pattern="loja", category="non_spending.own_transfer"))
+        self.refused("suggest_rule", pattern="loja", category="food.restaurants", method="pix")
+        self.assertEqual(self.tool("list_suggestions")["suggestions"], 1)
+        # a regra da pessoa com o mesmo texto troca a sugestão; outra, mais curta, ganha da sugestão mais longa
+        self.tool("add_rule", pattern="bistro", category="food.delivery")
+        self.assertEqual((self.tool("list_suggestions")["suggestions"], len(self.tool("list_rules")["rules"])), (0, 1))
+        self.assertIn("já tem uma regra", self.refused("suggest_rule", pattern="bistro", category="food.restaurants"))
+        self.tool("add_rule", pattern="loja", category="shopping.home_decor")
+        self.assertIn("nenhum", self.refused("suggest_rule", pattern="loja misteriosa", category="food.groceries"))
+
+    def test_em19_group_can_refuse_a_suggestion_but_not_a_rule(self) -> None:
+        self.load()
+        self.stop()
+        self.start(EXPENSES_SHARED="1")
+        rule = self.tool("suggest_rule", pattern="loja misteriosa", category="shopping.home_decor")["rule"]
+        kept = self.tool("add_rule", pattern="bistro", category="food.restaurants")["rule"]
+        self.assertIn("não há sugestão", self.refused("reject_suggestion", rule=kept))
+        self.tool("reject_suggestion", rule=rule)
+        self.assertEqual([r["name"] for r in self.tool("list_pending")["rows"]], ["Loja Misteriosa"])
+        self.refused("reject_suggestion", rule=rule)
+
+    def test_em20_each_account_says_how_fresh_it_is(self) -> None:
+        self.assertEqual(self.tool("accounts_status"), {"state": "empty", "accounts": []})
+        self.load()
+        self.bills(("2026-06-05", "20260426", "20260526", [row("20260510", "-10.00", "Loja Misteriosa", fitid("20260510", 5))], "-10.00"))
+        status = self.tool("accounts_status")
+        card = status["accounts"][0]
+        self.assertEqual((status["state"], card["state"], card["source"], card["member"], card["until"], card["documents"], card["uncategorized"]),
+                         ("missing", "missing", "card", "owner", "2026-05-26", 2, 3))
+        self.assertEqual(card["missing_bills"], [{"start": "2026-02-26", "end": "2026-04-26"}])
+        self.assertEqual(len(card["ending"]), 4)
 
 
 if __name__ == "__main__":

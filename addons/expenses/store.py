@@ -47,7 +47,10 @@ NEW_TABLES = (
     "CREATE TABLE IF NOT EXISTS receipts (id INTEGER PRIMARY KEY AUTOINCREMENT, amount INTEGER NOT NULL, day TEXT NOT NULL, time TEXT,"
     " payee TEXT NOT NULL, method TEXT NOT NULL, member TEXT NOT NULL, transaction_id TEXT, installments INTEGER, note TEXT,"
     " entry_id TEXT, created_at TEXT NOT NULL)",
+    # regra que o assistente criou sozinho, sem a pessoa confirmar: perde para as regras dela e some com um "não"
+    "CREATE TABLE IF NOT EXISTS suggestions (rule_id INTEGER PRIMARY KEY REFERENCES rules ON DELETE CASCADE, created_at TEXT NOT NULL)",
 )
+CARD_METHODS = ("credit_card", "debit_card")  # onde o nome é de loja, não de pessoa
 METHODS = ("credit_card", "debit_card", "pix", "transfer", "boleto", "cash", "other")
 BANK_TEXT = (
     (re.compile(r"Transferência (?:enviada|recebida) pelo Pix - (.+)", re.I), "pix"),
@@ -297,7 +300,9 @@ class Store:
     # --- classificação --------------------------------------------------------------------------------------------
 
     def add_rule(self, pattern: str, category: str, member: str | None = None, method: str | None = None,
-                 direction: str | None = None) -> dict:
+                 direction: str | None = None, suggested: bool = False) -> dict:
+        """`suggested`: regra criada sem a pessoa confirmar. Só entra se pegar algum lançamento sem categoria e não mudar
+        nenhum que já tinha; uma regra da pessoa com o mesmo texto a apaga."""
         pattern = normalize(pattern.rstrip("*")) + ("*" if pattern.endswith("*") else "")
         if len(pattern.rstrip("*")) < 3:
             raise StoreError("texto curto demais para uma regra")
@@ -306,12 +311,54 @@ class Store:
         self.taxonomy.require(category)
         member = member_key(member)
         with self.transaction():
+            guessed = "id IN (SELECT rule_id FROM suggestions)"
+            if suggested:
+                if self.db.execute(f"SELECT 1 FROM rules WHERE pattern = ? AND NOT {guessed}", (pattern,)).fetchone():
+                    raise StoreError("a pessoa já tem uma regra com esse texto")
+                before = dict(self.db.execute("SELECT id, category FROM entries WHERE category != ?", (UNCATEGORIZED,)).fetchall())
+            else:
+                self.db.execute(f"DELETE FROM rules WHERE pattern = ? AND {guessed}", (pattern,))
             self.db.execute("DELETE FROM rules WHERE pattern = ? AND method IS ? AND direction IS ?", (pattern, method, direction))
             rule = self.db.execute("INSERT INTO rules (pattern, category, member, method, direction, created_at) VALUES (?, ?, ?, ?, ?, ?)",
                                    (pattern, category, member, method, direction, now())).lastrowid
+            if suggested:
+                self.db.execute("INSERT INTO suggestions VALUES (?, ?)", (rule, now()))
             self.reclassify()
-        n = self.db.execute("SELECT COUNT(*) FROM entries WHERE decided_by = ?", (f"rule:{rule}",)).fetchone()[0]
+            n = self.db.execute("SELECT COUNT(*) FROM entries WHERE decided_by = ?", (f"rule:{rule}",)).fetchone()[0]
+            if suggested:
+                if not n:
+                    raise StoreError("nenhum lançamento sem categoria tem esse texto no nome")
+                after = dict(self.db.execute("SELECT id, category FROM entries").fetchall())
+                if any(after.get(k) != v for k, v in before.items()):
+                    raise StoreError("esse texto pega lançamentos que já têm categoria: mostre à pessoa e use add_rule se ela confirmar")
         return {"rule": rule, "entries": n}
+
+    def suggestions(self) -> list[dict]:
+        rows = self.db.execute(
+            "SELECT r.id AS rule, r.pattern, r.category, r.method, COUNT(e.id) AS entries, COALESCE(-SUM(e.amount), 0) AS total"
+            " FROM suggestions s JOIN rules r ON r.id = s.rule_id LEFT JOIN entries e ON e.decided_by = 'rule:' || r.id"
+            " GROUP BY r.id ORDER BY total DESC, r.id")
+        return [dict(r) for r in rows]
+
+    def reject_suggestion(self, rule: int) -> None:
+        with self.transaction():
+            if not self.db.execute("DELETE FROM rules WHERE id = ? AND id IN (SELECT rule_id FROM suggestions)", (rule,)).rowcount:
+                raise StoreError(f"não há sugestão com o número {rule}")
+            self.reclassify()
+
+    def same_name(self, id_: str) -> dict | None:
+        """Os outros lançamentos com o mesmo nome, forma de pagamento e sentido, que a pessoa ainda não classificou um a um."""
+        e = self.db.execute("SELECT merchant, method, amount, kind FROM entries WHERE id = ?", (id_,)).fetchone()
+        pattern = normalize(e["merchant"])
+        if len(pattern) < 3:
+            return None
+        out = e["amount"] < 0 or e["kind"] == "refund"
+        n, total = self.db.execute(
+            "SELECT COUNT(*), COALESCE(SUM(amount), 0) FROM entries WHERE merchant = ? AND method = ? AND id != ?"
+            " AND (amount < 0 OR kind = 'refund') = ? AND id NOT IN (SELECT entry_id FROM overrides)",
+            (e["merchant"], e["method"], id_, out)).fetchone()
+        return {"name": e["merchant"], "pattern": pattern, "method": e["method"], "direction": "out" if out else "in",
+                "entries": n, "total": abs(total)} if n else None
 
     def remove_rule(self, rule: int) -> None:
         with self.transaction():
@@ -354,8 +401,9 @@ class Store:
 
     def reclassify(self) -> None:
         # a regra mais específica (texto maior) ganha; no empate, a mais nova
+        guessed = {r[0] for r in self.db.execute("SELECT rule_id FROM suggestions")}  # as do assistente vêm depois das da pessoa
         rules = sorted(self.db.execute("SELECT * FROM rules"),
-                       key=lambda r: (-len(r["pattern"]), -(bool(r["method"]) + bool(r["direction"])), -r["id"]))
+                       key=lambda r: (r["id"] in guessed, -len(r["pattern"]), -(bool(r["method"]) + bool(r["direction"])), -r["id"]))
         rows = self.db.execute(
             "SELECT e.*, a.source, a.member AS account_member, o.category AS override_category, o.member AS override_member"
             " FROM entries e JOIN accounts a ON a.id = e.account_id LEFT JOIN overrides o ON o.entry_id = e.id").fetchall()

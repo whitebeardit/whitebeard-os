@@ -12,6 +12,8 @@ from report import Report, add_months
 from store import UNCATEGORIZED, Store, StoreError, now
 
 TOTAL = "total"  # meta para o gasto inteiro da casa
+SAVINGS = "savings"  # meta de guardar dinheiro: conta o que foi aplicado menos o que foi resgatado
+SAVED = ("non_spending.investment_in", "non_spending.investment_out")
 WORK = "work"  # custo do trabalho de alguém da família: aparece no gasto, mas não na meta do total
 NEAR = 80  # por cento
 ABOVE = 130  # por cento do costume: daí em diante o grupo aparece como acima
@@ -20,9 +22,11 @@ LEVELS = ("ok", "near", "over")
 
 
 def check_target(store: Store, category: str) -> str:
+    if category == SAVINGS:
+        return category
     if category != TOTAL and (category not in store.taxonomy.labels or category == UNCATEGORIZED
                               or category.split(".")[0] in ("income", "non_spending")):
-        raise StoreError(f"não dá para criar meta para {category}: use {TOTAL}, um grupo ou uma categoria de gasto")
+        raise StoreError(f"não dá para criar meta para {category}: use {TOTAL}, {SAVINGS}, um grupo ou uma categoria de gasto")
     return category
 
 
@@ -50,11 +54,23 @@ def progress(store: Store, month: str) -> list[dict]:
     rows = []
     for g in store.db.execute("SELECT category, amount FROM goals ORDER BY category = 'total' DESC, category"):
         path, goal = g["category"], g["amount"]
+        if path == SAVINGS:
+            done = saved(store, month)
+            rows.append({"category": path, "label": "Guardar no mês", "kind": "saving", "goal": goal, "spent": done, "left": goal - done,
+                         "percent": max(done, 0) * 100 // goal, "level": "ok", "reached": done >= goal})
+            continue
         spent = sum(i.amount for i in items if (path == TOTAL and not i.category.startswith(WORK + ".")) or i.category == path or i.category.startswith(path + "."))
         level = level_of(spent, goal)
         rows.append({"category": path, "label": "Total da família" if path == TOTAL else store.taxonomy.labels[path],
                      "goal": goal, "spent": spent, "left": goal - spent, "percent": spent * 100 // goal, "level": level})
     return rows
+
+
+def saved(store: Store, month: str) -> int:
+    """Aplicações menos resgates do mês, nas contas de banco. Resgatar mais do que aplicou dá negativo."""
+    return -(store.db.execute(
+        "SELECT COALESCE(SUM(e.amount), 0) FROM entries e JOIN accounts a ON a.id = e.account_id WHERE a.source = 'bank'"
+        f" AND e.category IN (?, ?) AND substr(e.posted, 1, 7) = ?", (*SAVED, month)).fetchone()[0])
 
 
 def crossed(before: list[dict], after: list[dict]) -> list[dict]:
@@ -132,6 +148,8 @@ def pace(store: Store, month: str, rows: list[dict]) -> dict | None:
         return None
     day, days = found
     for r in rows:
+        if r.get("kind") == "saving":  # guardar não tem ritmo: costuma ser uma aplicação só
+            continue
         r["expected"], r["projection"] = r["goal"] * day // days, r["spent"] * days // day
         r["projected_level"] = level_of(r["projection"], r["goal"])
     return {"day": f"{month}-{day:02d}", "days_left": days - day}

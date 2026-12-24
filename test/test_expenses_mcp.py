@@ -100,6 +100,9 @@ class ExpensesMcpTest(unittest.TestCase):
         top = self.tool("spending_report", month="2026-03")
         self.assertEqual((top["total"], top["rows"][0]["key"], top["rows"][0]["share"]), ("R$ 1.300,00", "food", "95%"))
         self.assertEqual(self.tool("spending_report", month="2026-03", path="food")["rows"][0]["label"], "Restaurantes e bares")
+        self.assertEqual(top["basis_label"], "pelo dia em que o dinheiro saiu")
+        self.assertEqual({d["source"] for d in top["data_until"]}, {s["source"] for s in self.tool("goal_report")["data_until"]})
+        self.assertIn("parcela do mês", self.tool("spending_report", month="2026-03", basis="monthly")["basis_label"])
         items = self.tool("list_entries", month="2026-03", path="food.restaurants")
         self.assertEqual((items["total"], items["rows"][0]["name"]), ("R$ 1.234,50", "Bistro Ficticio"))
         self.assertEqual(self.tool("list_entries", name="misteriosa")["entries"], 1)
@@ -160,7 +163,7 @@ class ExpensesMcpTest(unittest.TestCase):
         labels = self.tool("list_categories")["categories"]
         for category in re.findall(r"`((?:non_spending|food)\.\w+)`", text):
             self.assertIn(category, labels)
-        fields = {"new_account", "already_imported", "due_estimated", "missing_bills", "goal_alerts", "data_until", "already_added", "not_in_statement"}
+        fields = {"new_account", "already_imported", "due_estimated", "missing_bills", "goal_alerts", "data_until", "basis_label", "already_added", "not_in_statement"}
         self.assertLessEqual(set(re.findall(r"`([a-z]+_[a-z_]+)`", text)), set(TOOLS) | fields)
 
     def test_em10_goal_warns_once_when_it_is_crossed(self) -> None:

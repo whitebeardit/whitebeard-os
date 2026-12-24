@@ -80,6 +80,10 @@ def crossed(before: list[dict], after: list[dict]) -> list[dict]:
 
 
 def data_until(store: Store) -> list[dict]:
+    return [{k: v for k, v in r.items() if k != "id"} for r in _until(store)]
+
+
+def _until(store: Store) -> list[dict]:
     """Até que dia cada conta tem dados: a fatura aberta vai até o dia em que foi importada, não até o fechamento."""
     rows = store.db.execute(
         "SELECT a.id, a.source, a.member, s.end, d.imported_at FROM statements s JOIN accounts a ON a.id = s.account_id"
@@ -88,8 +92,33 @@ def data_until(store: Store) -> list[dict]:
     for r in rows:
         until = min(r["end"], datetime.fromisoformat(r["imported_at"]).astimezone().date().isoformat())
         if r["id"] not in last or until > last[r["id"]]["until"]:
-            last[r["id"]] = {"source": r["source"], "member": r["member"], "until": until}
+            last[r["id"]] = {"id": r["id"], "source": r["source"], "member": r["member"], "until": until}
     return list(last.values())
+
+
+BANK_LATE, CARD_LATE = 10, 40  # dias sem dados até a conta contar como atrasada; no cartão, uma fatura nova já fechou
+
+
+def accounts(store: Store, today: date | None = None) -> list[dict]:
+    """Cada conta com até que dia tem dados e o estado: `missing` (falta fatura no meio), `late` (parou de chegar) ou `ok`."""
+    today = today or date.today()
+    gaps: dict[int, list[dict]] = {}
+    for g in Report(store).gaps():
+        gaps.setdefault(g["account"], []).append({"start": g["start"], "end": g["end"]})
+    until = {r["id"]: r for r in _until(store)}
+    rows = store.db.execute(
+        "SELECT a.id, a.source, a.member, a.number, COUNT(DISTINCT s.document_id) AS documents,"
+        " (SELECT COUNT(*) FROM entries e WHERE e.account_id = a.id AND e.category = 'uncategorized' AND e.amount < 0) AS uncategorized"
+        " FROM accounts a JOIN statements s ON s.account_id = a.id WHERE a.source != 'receipt' GROUP BY a.id ORDER BY a.id").fetchall()
+    out = []
+    for r in rows:
+        day = until[r["id"]]["until"]
+        behind = max(0, (today - date.fromisoformat(day)).days)
+        missing = gaps.get(r["id"], [])
+        state = "missing" if missing else "late" if behind > (CARD_LATE if r["source"] == "card" else BANK_LATE) else "ok"
+        out.append({"source": r["source"], "member": r["member"], "ending": r["number"][-4:], "until": day, "days_behind": behind,
+                    "state": state, "missing_bills": missing, "documents": r["documents"], "uncategorized": r["uncategorized"]})
+    return out
 
 
 def is_covered(store: Store, month: str) -> bool:

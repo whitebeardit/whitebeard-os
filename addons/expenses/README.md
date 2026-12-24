@@ -13,7 +13,13 @@ Then send the OFX file to your assistant in a private chat, or ask "how much did
   get the server (`owner_only`), never team assistants or Office roles.
 - An account the database hasn't seen is not stored until you say whose it is, so a company statement stays out.
 - Company documents belong to the company's finance skill, if there is one. When it isn't clear, the assistant asks.
-- The assistant suggests categories; a rule is only saved after you confirm it.
+- The assistant suggests categories; a rule is only saved after you confirm it. Fixing one purchase offers the rule for the
+  others with the same name (`same_name`).
+- **Classified without asking**: for card purchases whose name makes the category obvious, the assistant may use
+  `suggest_rule` and tell you afterwards. Such a rule never changes what already has a category, loses to your own rules,
+  and is undone with `reject_suggestion`. Names of people, Pix, transfers and income are always asked.
+- **Accounts status**: `accounts_status` (and the dashboard) shows, per account and card, until which day there is data and
+  whether a file is late or a bill is missing in the middle.
 
 - Receipts (Pix, boleto, card, cash): the assistant reads the picture and sends the fields. If the payment is already in a
   statement or bill, nothing is added; otherwise it counts as provisional until the file with it arrives. A scheduled

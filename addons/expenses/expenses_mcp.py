@@ -27,14 +27,15 @@ import receipts
 import recurring
 from ofx_reader import OfxError
 from report import BASES, Report
-from store import METHODS, OWNER, UNCATEGORIZED, Store, StoreError, data_dir, member_key, money
+from store import CARD_METHODS, METHODS, OWNER, UNCATEGORIZED, Store, StoreError, data_dir, member_key, money
 
 MAX_ROWS = 50
 SHARED = os.environ.get("EXPENSES_SHARED") == "1"
 PDF_DIRS = [p for p in os.environ.get("EXPENSES_PDF_DIRS", "").split(os.pathsep) if p]  # vazio: qualquer pasta
 PDF_PAGES, PDF_CHARS, PDF_BYTES = 5, 6000, 10 * 1024 * 1024
 OWNER_TOOLS = ("income_report", "undo_import", "remove_rule")
-TEXT, NUMBER = {"type": "string"}, {"type": "integer"}
+TEXT, NUMBER, FLAG = {"type": "string"}, {"type": "integer"}, {"type": "boolean"}
+MAX_SUGGEST = 30  # nomes novos devolvidos por importação
 PATH = {**TEXT, "description": "grupo ou categoria, ex.: food ou food.restaurants"}
 MONTH = {**TEXT, "description": "AAAA-MM; sem ele, o período inteiro"}
 BASIS = {**TEXT, "enum": list(BASES), "description": "cash (padrão): quando o dinheiro saiu; accrual: a compra inteira no dia em que foi feita; monthly: cada compra no dia em que foi feita e, do parcelado, só a parcela do mês (a conta das metas)"}
@@ -108,6 +109,15 @@ def import_file(store: Store, path: str, due: str | None = None, member: str | N
         result["member"] = rows["member"]
         if rows["due"]:
             result.update(due=rows["due"], due_estimated=bool(rows["due_estimated"]))
+    new = store.db.execute(
+        "SELECT e.merchant AS name, e.method, COUNT(*) AS entries, -SUM(e.amount) AS total FROM entries e"
+        " JOIN statements s ON s.id = e.statement_id WHERE s.document_id = ? AND e.category = ? AND e.amount < 0"
+        f" AND e.method IN ({', '.join('?' * len(CARD_METHODS))}) GROUP BY e.merchant, e.method ORDER BY total DESC, name LIMIT ?",
+        (result["document"], UNCATEGORIZED, *CARD_METHODS, MAX_SUGGEST)).fetchall()
+    if new:
+        result["to_suggest"] = {"rows": [{**dict(r), "total": money(r["total"])} for r in new],
+                                "next": "Nomes de loja sem categoria neste arquivo. Para cada um em que o nome deixa claro o que é, chame "
+                                        "suggest_rule; na dúvida, não chame: fica na fila. Depois diga o que classificou sozinho."}
     return {**result, "pending": list_pending(store, 5), "missing_bills": missing_bills(store)["missing"]}
 
 
@@ -149,18 +159,53 @@ def remove_rule(store: Store, rule: int) -> dict:
 
 
 def list_rules(store: Store) -> dict:
-    return {"rules": [dict(r) for r in store.db.execute(
+    guessed = {s["rule"] for s in store.suggestions()}
+    return {"rules": [{**dict(r), "suggested": r["rule"] in guessed} for r in store.db.execute(
         "SELECT id AS rule, pattern, category, member, method, direction FROM rules ORDER BY id")
         if not SHARED or (r["direction"] != "in" and not r["category"].startswith("income."))]}
 
 
-def classify_entry(store: Store, entry: str, category: str, member: str | None = None) -> dict:
+def classify_entry(store: Store, entry: str, category: str, member: str | None = None, same_name: bool = False) -> dict:
     not_income(category)
 
     def change() -> dict:
         store.classify_entry(entry, category, member)
-        return {"entry": entry, "category": category, "label": store.taxonomy.labels[category]}
+        out = {"entry": entry, "category": category, "label": store.taxonomy.labels[category]}
+        same = store.same_name(entry)
+        if same and same_name:
+            rule = store.add_rule(same["pattern"], category, member, same["method"], same["direction"])
+            out["same_name"] = {"name": same["name"], "rule": rule["rule"], "entries": rule["entries"], "applied": True}
+        elif same:
+            out["same_name"] = {"name": same["name"], "entries": same["entries"], "total": money(same["total"]), "applied": False,
+                                "next": "Há outros lançamentos com este nome. Pergunte se a categoria vale para todos e para os "
+                                        "próximos; com o sim, chame classify_entry de novo com same_name: true."}
+        return out
     return with_goals(store, change)
+
+
+def suggest_rule(store: Store, pattern: str, category: str, method: str = "credit_card") -> dict:
+    if category.split(".")[0] in ("income", "non_spending"):
+        raise StoreError("renda e transferência não se sugerem: pergunte à pessoa")
+    result = with_goals(store, lambda: store.add_rule(pattern, category, None, method, "out", suggested=True))
+    names = store.db.execute("SELECT DISTINCT merchant FROM entries WHERE decided_by = ? ORDER BY merchant LIMIT 10", (f"rule:{result['rule']}",))
+    return {**result, "label": store.taxonomy.labels[category], "names": [r[0] for r in names], "suggested": True}
+
+
+def list_suggestions(store: Store) -> dict:
+    rows = store.suggestions()
+    return {"suggestions": len(rows), "rows": [{**r, "label": store.taxonomy.labels[r["category"]], "total": money(r["total"])}
+                                               for r in rows[:MAX_ROWS]]}
+
+
+def reject_suggestion(store: Store, rule: int) -> dict:
+    store.reject_suggestion(rule)
+    return {"rule": rule, "status": "removed"}
+
+
+def accounts_status(store: Store) -> dict:
+    rows = goals.accounts(store)
+    worst = next((s for s in ("missing", "late") if any(r["state"] == s for r in rows)), "ok")
+    return {"state": worst if rows else "empty", "accounts": rows}
 
 
 BASIS_LABEL = {"cash": "pelo dia em que o dinheiro saiu", "accrual": "pelo valor inteiro da compra, no dia em que foi feita",
@@ -337,10 +382,24 @@ TOOLS = {
                   "direction": {**TEXT, "enum": ["in", "out"], "description": "in: entrou dinheiro; out: saiu"}}, ["pattern", "category"]),
     "remove_rule": (remove_rule, "Apaga uma regra, pelo número.", {"rule": NUMBER}, ["rule"]),
     "list_rules": (list_rules, "As regras da pessoa.", {}, []),
-    "classify_entry": (classify_entry, "Classifica um lançamento só, sem criar regra. Só depois de a pessoa confirmar.",
+    "classify_entry": (classify_entry, "Classifica um lançamento só. Só depois de a pessoa confirmar. Se houver outros com o mesmo "
+                       "nome, `same_name` diz quantos: pergunte se vale para todos.",
                        {"entry": {**TEXT, "description": "o `entry` de list_entries ou o `example` de list_pending"},
-                        "category": {**TEXT, "description": "identificador completo, ex.: food.restaurants"}, "member": MEMBER},
+                        "category": {**TEXT, "description": "identificador completo, ex.: food.restaurants"}, "member": MEMBER,
+                        "same_name": {**FLAG, "description": "true: cria também a regra para os outros lançamentos com o mesmo nome e "
+                                      "para os próximos. Só depois de a pessoa dizer que vale para todos"}},
                        ["entry", "category"]),
+    "suggest_rule": (suggest_rule, "Classifica sozinho um nome de loja que ainda não tem categoria, sem perguntar antes. Só para compra "
+                     "no cartão cujo nome deixa claro o que é (rede conhecida, tipo de comércio no nome). Nunca para nome de pessoa, "
+                     "Pix ou transferência. Recusa se o texto pegar algo que já tem categoria. Depois, diga à pessoa o que fez.",
+                     {"pattern": {**TEXT, "description": "o menor texto que ainda identifica o nome; * no fim aceita a continuação da palavra"},
+                      "category": {**TEXT, "description": "identificador completo, ex.: food.restaurants"},
+                      "method": {**TEXT, "enum": list(CARD_METHODS), "description": "padrão credit_card"}}, ["pattern", "category"]),
+    "list_suggestions": (list_suggestions, "O que foi classificado sozinho com suggest_rule e a pessoa ainda pode recusar.", {}, []),
+    "reject_suggestion": (reject_suggestion, "Apaga uma classificação feita com suggest_rule, pelo número; os lançamentos voltam para a "
+                          "fila. Para trocar a categoria, use add_rule com o mesmo texto.", {"rule": NUMBER}, ["rule"]),
+    "accounts_status": (accounts_status, "Cada conta e cartão: de quem é, até que dia tem dados, há quantos dias, e `state`: ok, late "
+                        "(parou de chegar arquivo) ou missing (falta uma fatura no meio, em `missing_bills`).", {}, []),
     "spending_report": (spending_report, "Total gasto e a divisão um nível abaixo de `path`: grupos, depois categorias, depois nomes. "
                         "`forecast` é a parte ainda não paga; `undetailed` saiu da conta mas não está no total. Ao dizer o total, diga a "
                         "conta usada (`basis_label`) e até que dia há dados de cada conta (`data_until`).",
@@ -414,6 +473,8 @@ def check_arguments(name: str, args: object) -> dict:
         spec = props[k]
         if spec["type"] == "integer" and (type(v) is not int or not spec.get("minimum", v) <= v <= spec.get("maximum", v)):
             raise StoreError(f"{k}: número inteiro" + (f" de {spec['minimum']} a {spec['maximum']}" if "maximum" in spec else ""))
+        if spec["type"] == "boolean" and type(v) is not bool:
+            raise StoreError(f"{k}: true ou false")
         if spec["type"] == "string" and (not isinstance(v, str) or v not in spec.get("enum", [v])):
             raise StoreError(f"{k}: valor inválido")
     if missing := [k for k in required if k not in args]:

@@ -26,7 +26,8 @@ WIDTH, TIMEOUT, KEEP_DAYS = 1000, 60, 7
 TOP_GROUPS = 9  # na imagem; o resto vai junto em "Outros"
 MONTHS = ("janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro", "novembro", "dezembro")
 LEVEL = {"ok": ("✓", "dentro"), "near": ("!", "perto do limite"), "over": ("✕", "passou")}
-SOURCE = {"card": "cartão", "bank": "conta"}
+SOURCE = {"card": "Cartão", "bank": "Conta"}
+STATE = {"ok": ("ok", "✓", "em dia"), "late": ("near", "!", "sem arquivo novo"), "missing": ("over", "✕", "falta fatura")}
 CSS = """
 :root{color-scheme:light;--page:#f6f6f5;--surface:#fff;--ink:#191919;--ink2:#666;--line:#e6e6e4;--bar:#257de0;--track:#e4effc;
 --soft:#9dc8f7;--mute:#b9b9b6;--ok:#0aac23;--near:#fbb315;--over:#dc3c3d}
@@ -129,6 +130,20 @@ def goal_html(rows: list[dict]) -> str:
     return "".join(out)
 
 
+def accounts_html(store: Store) -> str:
+    """Até que dia cada conta tem dados: sem isso, um total baixo pode ser só arquivo que não chegou."""
+    out = []
+    for a in goals.accounts(store):
+        level, icon, text = STATE[a["state"]]
+        if a["state"] == "late":
+            text += f" há {a['days_behind']} dias"
+        elif a["state"] == "missing":
+            text += " de " + ", ".join(f"{date.fromisoformat(g['start']):%d/%m} a {date.fromisoformat(g['end']):%d/%m}" for g in a["missing_bills"])
+        out.append(f'<tr><td><span class="badge {level}">{icon}</span>{SOURCE[a["source"]]} de {escape(person(a["member"]))}<br>'
+                   f'<span class="sub">{text}</span></td><td class="v">até {date.fromisoformat(a["until"]):%d/%m}</td></tr>')
+    return "".join(out)
+
+
 def build(store: Store, month: str, still: bool = False) -> str:
     report, labels = Report(store), store.taxonomy.labels
     monthly = report.items("monthly")
@@ -156,7 +171,7 @@ def build(store: Store, month: str, still: bool = False) -> str:
     biggest = "".join(
         f'<tr><td class="sub">{i.day:%d/%m}</td><td>{escape(i.merchant)}<br><span class="sub">{escape(labels[i.category])} · {escape(person(i.member))}</span></td>'
         f'<td class="v">{money(i.amount)}</td></tr>' for i in sorted(items, key=lambda i: (-i.amount, i.day, i.entry))[:8] if i.amount > 0)
-    until = " · ".join(f"{SOURCE[d['source']]} de {person(d['member'])} até {date.fromisoformat(d['until']):%d/%m}" for d in goals.data_until(store))
+    accounts = accounts_html(store)
     where = (f'<section><h2>Para onde foi o dinheiro</h2><p class="sub only-file">Toque num grupo para abrir.</p>'
              f'<div class="rows">{summary(items, labels) if still else drill(items, labels)}</div></section>')
     parts = [
@@ -170,12 +185,13 @@ def build(store: Store, month: str, still: bool = False) -> str:
         f'<section><h2>Mês a mês</h2><p class="sub">Compras, em reais</p><div class="cols">{columns}</div>'
         f'{"" if all(covered.values()) else "<p class=sub style=margin-top:10px>* mês sem todos os extratos e faturas: o total pode ser maior.</p>"}</section>',
         f'<section><h2>Maiores gastos</h2><table>{biggest}</table></section>' if biggest and not still else "",
+        f'<section><h2>Contas</h2><p class="sub">Até que dia há dados de cada uma</p><table>{accounts}</table></section>' if accounts else "",
         f'<p class="sub wide" style="margin-top:{0 if still else 16}px">Cada compra conta no dia em que foi feita e, do parcelado, só a parcela do mês. '
-        f'Renda não aparece.{" Dados: " + escape(until) + "." if until else ""}</p>',
+        f'Renda não aparece.</p>',
     ]
     if still:  # duas colunas de altura parecida: metas e meses de um lado, grupos e pessoas do outro
-        title, hero, goal, spent, people_part, months_part, _, foot = parts
-        parts = [title, hero, f'<div class="side">{goal}{months_part}</div>', f'<div class="side">{spent}{people_part}</div>', foot]
+        title, hero, goal, spent, people_part, months_part, _, accounts_part, foot = parts
+        parts = [title, hero, f'<div class="side">{goal}{months_part}</div>', f'<div class="side">{spent}{people_part}{accounts_part}</div>', foot]
     script = "script-src 'unsafe-inline';" if still else ""
     measure = "<script>document.title=Math.ceil(document.querySelector('main').getBoundingClientRect().height)</script>" if still else ""
     return ('<!DOCTYPE html><html lang="pt-BR"' + (' class="still"' if still else "") + '><head><meta charset="utf-8">'

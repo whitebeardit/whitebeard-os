@@ -1,7 +1,7 @@
 # Expenses add-on
 
 Personal spending from the bank statements and card bills you send to the bot, classified and added up by month. Reads
-Nubank's OFX exports and payment receipts from a photo; PDF files and itemized invoices come next.
+Nubank's OFX exports and payment receipts from a photo or a PDF; itemized invoices come next.
 
 ```sh
 ./bootstrap.sh --apply --addon expenses
@@ -21,6 +21,10 @@ Then send the OFX file to your assistant in a private chat, or ask "how much did
 - "Send me the dashboard": a picture with the month's charts and an HTML file that opens offline and drills down to each
   store. The picture needs Chrome or Chromium on the machine (`EXPENSES_BROWSER` picks another one); without it, only the
   file is sent. `EXPENSES_OWNER_NAME` is the name shown for the owner.
+- **Recurring charges and savings**: `recurring_charges` lists what comes back every month around the same day, with price
+  changes and possible duplicates. A `savings` goal tracks money put aside (investments in minus out).
+- **PDF receipts**: `read_pdf` needs `pdftotext` (poppler-utils). `EXPENSES_PDF_DIRS` limits the folders it may read from.
+  Statements and card bills stay OFX-only.
 - Goals are monthly limits for the family: the total, a group or a category. The assistant warns at 80% and at 100%, when an
   import or a new category makes a goal cross that line.
 - `work` is for what a self-employed family member spends on their job. It is part of the spending, but not of the total goal.

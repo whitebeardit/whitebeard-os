@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -163,7 +164,7 @@ class ExpensesMcpTest(unittest.TestCase):
         labels = self.tool("list_categories")["categories"]
         for category in re.findall(r"`((?:non_spending|food)\.\w+)`", text):
             self.assertIn(category, labels)
-        fields = {"new_account", "already_imported", "due_estimated", "missing_bills", "goal_alerts", "data_until", "basis_label", "already_added", "not_in_statement", "projected_level", "new_names"}
+        fields = {"new_account", "already_imported", "due_estimated", "missing_bills", "goal_alerts", "data_until", "basis_label", "already_added", "not_in_statement", "projected_level", "new_names", "monthly_total", "previous_amount", "last_amount"}
         self.assertLessEqual(set(re.findall(r"`([a-z]+_[a-z_]+)`", text)), set(TOOLS) | fields)
 
     def test_em10_goal_warns_once_when_it_is_crossed(self) -> None:
@@ -203,6 +204,69 @@ class ExpensesMcpTest(unittest.TestCase):
         self.assertEqual([m["month"] for m in t["months"]], ["2025-11", "2025-12", "2026-01"])
         closed = self.tool("spending_trends", month="2026-01")
         self.assertEqual((closed["open"], closed["rows"][0]["usual"], closed["new_names"][0]["name"]), (False, "R$ 0,00", "Bistro Ficticio"))
+
+    def bills(self, *months: tuple[str, str, str, list[str], str]) -> None:
+        for n, (due, start, end, rows, balance) in enumerate(months):
+            f = self.tmp / f"doc_{n + 5}_Nubank_{due}.ofx"
+            f.write_text(file("card", rows, balance, start, end), encoding="utf-8")
+            self.tool("import_file", path=str(f), member="owner")
+
+    def test_em15_charges_that_come_back_every_month(self) -> None:
+        self.bills(("2026-01-05", "20251126", "20251226", [row("20251210", "-39.90", "Streaming Ficticio", fitid("20251210", 1))], "-39.90"),
+                   ("2026-02-05", "20251226", "20260126", [row("20260110", "-39.90", "Streaming Ficticio", fitid("20260110", 2)),
+                                                           row("20260111", "-39.90", "Streaming Ficticio", fitid("20260111", 3)),
+                                                           row("20260112", "-80.00", "Mercado Inventado", fitid("20260112", 4))], "-159.80"),
+                   ("2026-03-05", "20260126", "20260226", [row("20260210", "-44.90", "Streaming Ficticio", fitid("20260210", 5)),
+                                                           row("20260212", "-95.00", "Mercado Inventado", fitid("20260212", 6))], "-139.90"))
+        r = self.tool("recurring_charges")
+        self.assertEqual((r["names"], r["monthly_total"], r["months"][-1]), (1, "R$ 39,90", "2026-02"))  # o mercado só veio em 2 meses
+        s = r["rows"][0]
+        self.assertEqual((s["name"], s["usual"], s["months"], s["changed"], s["previous_amount"], s["last_amount"], s["twice"], s["active"]),
+                         ("Streaming Ficticio", "R$ 39,90", 3, True, "R$ 39,90", "R$ 44,90", ["2026-01"], True))
+
+    def test_em16_goal_of_putting_money_aside(self) -> None:
+        bank = self.tmp / "doc_9_extrato.ofx"
+        bank.write_text(file("bank", [row("20260203", "-500.00", "Aplicacao RDB Ficticia", fitid("20260203", 7)),
+                                      row("20260210", "120.00", "Resgate RDB Ficticio", fitid("20260210", 8)),
+                                      row("20260211", "-50.00", "Padaria Imaginaria", fitid("20260211", 9))], "1000.00"), encoding="utf-8")
+        self.tool("import_file", path=str(bank), member="owner")
+        self.tool("add_rule", pattern="aplicacao rdb", category="non_spending.investment_in")
+        self.tool("add_rule", pattern="resgate rdb", category="non_spending.investment_out")
+        goal = self.tool("set_goal", category="savings", amount="400")["goals"][0]
+        self.assertEqual((goal["kind"], goal["spent"], goal["left"], goal["percent"], goal["reached"], goal["level"]),
+                         ("saving", "R$ 380,00", "R$ 20,00", "95%", False, "ok"))
+        self.assertNotIn("projection", goal)
+        self.assertTrue(self.tool("set_goal", category="savings", amount="380")["goals"][0]["reached"])
+        self.assertEqual(self.tool("spending_report", month="2026-02")["total"], "R$ 50,00")  # guardar não é gasto
+
+    def test_em17_pdf_is_read_but_never_imported(self) -> None:
+        self.assertIn("não achei", self.refused("read_pdf", path=str(self.bill)))
+        fake = self.tmp / "fake.pdf"
+        fake.write_text("isto não é um PDF", encoding="utf-8")
+        self.assertIn("não é um PDF", self.refused("read_pdf", path=str(fake)))
+        if not shutil.which("pdftotext"):
+            self.skipTest("pdftotext não instalado")
+        stream = b"BT /F1 12 Tf 72 720 Td (Comprovante de pagamento) Tj 0 -20 Td (Valor: R$ 123,45 para Loja Inventada) Tj ET"
+        objects = [b"<< /Type /Catalog /Pages 2 0 R >>", b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+                   b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
+                   b"<< /Length %d >>\nstream\n%s\nendstream" % (len(stream), stream),
+                   b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"]
+        body, offsets = b"%PDF-1.4\n", []
+        for n, o in enumerate(objects, 1):
+            offsets.append(len(body))
+            body += b"%d 0 obj\n%s\nendobj\n" % (n, o)
+        xref = len(body)
+        body += b"xref\n0 6\n0000000000 65535 f \n" + b"".join(b"%010d 00000 n \n" % o for o in offsets)
+        body += b"trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % xref
+        real = self.tmp / "comprovante.pdf"
+        real.write_bytes(body)
+        read = self.tool("read_pdf", path=str(real))
+        self.assertIn("R$ 123,45 para Loja Inventada", read["text"])
+        self.assertFalse(read["truncated"])
+        self.assertEqual(self.tool("list_documents")["documents"], [])  # ler não importa
+        self.stop()
+        self.start(EXPENSES_PDF_DIRS=str(self.tmp / "inbox"))
+        self.assertIn("recebido na conversa", self.refused("read_pdf", path=str(real)))
 
     def test_em11_bad_goals_are_refused(self) -> None:
         for amount in ("0", "-10", "mil", "1.5", "10,999", ""):

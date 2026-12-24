@@ -11,6 +11,7 @@ import sqlite3
 import sys
 from datetime import date
 
+import goals
 from ofx_reader import OfxError
 from report import BASES, Report
 from store import METHODS, Store, StoreError, data_dir
@@ -50,6 +51,13 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--path", help="grupo ou categoria, ex.: food ou food.restaurants")
     p.add_argument("--member")
     sub.add_parser("gaps", help="faturas que faltam entre as importadas")
+    p = sub.add_parser("goal-set", help="cria ou muda a meta mensal de um grupo, de uma categoria ou do total")
+    p.add_argument("category", help="total, food, food.restaurants...")
+    p.add_argument("amount", type=int, help="em centavos")
+    p = sub.add_parser("goal-remove", help="apaga uma meta")
+    p.add_argument("category")
+    p = sub.add_parser("goals", help="quanto já foi gasto de cada meta")
+    p.add_argument("--month", type=month, help="AAAA-MM (padrão: o mês mais novo com lançamento)")
     return ap
 
 
@@ -73,6 +81,14 @@ def run(store: Store, a: argparse.Namespace) -> object:
             return store.pending()
         case "report":
             return Report(store).summary(a.basis, a.month, a.path, a.member)
+        case "goal-set":
+            goals.set_goal(store, a.category, a.amount)
+            return {"category": a.category, "goal": a.amount}
+        case "goal-remove":
+            goals.remove_goal(store, a.category)
+            return {"category": a.category, "status": "removed"}
+        case "goals":
+            return goals.progress(store, a.month or goals.latest_month(store))
         case _:
             return Report(store).gaps()
 

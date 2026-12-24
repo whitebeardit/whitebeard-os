@@ -41,6 +41,8 @@ CREATE TABLE rules (id INTEGER PRIMARY KEY, pattern TEXT NOT NULL, category TEXT
   direction TEXT, created_at TEXT NOT NULL);
 CREATE TABLE overrides (entry_id TEXT PRIMARY KEY, category TEXT NOT NULL, member TEXT, created_at TEXT NOT NULL);
 """
+# tabela nova, sem mudar as que já existem: o banco antigo ganha a tabela e continua na mesma versão
+GOALS = "CREATE TABLE IF NOT EXISTS goals (category TEXT PRIMARY KEY, amount INTEGER NOT NULL, created_at TEXT NOT NULL)"
 METHODS = ("credit_card", "debit_card", "pix", "transfer", "boleto", "other")
 BANK_TEXT = (
     (re.compile(r"Transferência (?:enviada|recebida) pelo Pix - (.+)", re.I), "pix"),
@@ -147,6 +149,7 @@ class Store:
             self.db.executescript(f"BEGIN; {SCHEMA} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;")
         elif version != SCHEMA_VERSION:
             raise StoreError(f"banco na versão {version}, este código lê a {SCHEMA_VERSION}")
+        self.db.execute(GOALS)
 
     def __enter__(self) -> "Store":
         return self

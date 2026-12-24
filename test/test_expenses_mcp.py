@@ -1,4 +1,4 @@
-"""Servidor MCP do add-on expenses (EM1–EM9), falando pelo stdio como o Hermes fala. Todos os dados são inventados."""
+"""Servidor MCP do add-on expenses (EM1–EM12), falando pelo stdio como o Hermes fala. Todos os dados são inventados."""
 from __future__ import annotations
 
 import json
@@ -13,7 +13,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(ROOT / "addons" / "expenses"), str(ROOT / "test")]
 
-from expenses_mcp import TOOLS, money  # noqa: E402
+from expenses_mcp import TOOLS, cents, money  # noqa: E402
 from test_expenses_ofx import file, fitid, row  # noqa: E402
 
 BILL = [row("20260205", "-1234.50", "Bistro Ficticio", fitid("20260204", 1)),
@@ -26,11 +26,14 @@ class ExpensesMcpTest(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.tmp = Path(tmp.name)
-        self.server = subprocess.Popen([sys.executable, "-B", str(SERVER)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
-                                       env={**os.environ, "JARVIS_DATA": str(self.tmp / "data")})
-        self.addCleanup(self.stop)
+        self.start()
+        self.addCleanup(lambda: self.stop())
         self.bill = self.tmp / "doc_1_Nubank_2026-03-05.ofx"
         self.bill.write_text(file("card", BILL, "-1300.00", "20260126", "20260226"), encoding="utf-8")
+
+    def start(self, **env: str) -> None:
+        self.server = subprocess.Popen([sys.executable, "-B", str(SERVER)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
+                                       env={**os.environ, "JARVIS_DATA": str(self.tmp / "data"), **env})
 
     def stop(self) -> None:
         self.server.stdin.close()
@@ -108,6 +111,26 @@ class ExpensesMcpTest(unittest.TestCase):
         self.assertEqual((whole["total"], whole["member"]), ("R$ 1.300,00", "todos"))
         self.assertEqual((ana["total"], ana["member"]), ("R$ 1.234,50", "ana"))
 
+    def test_em5_income_report_sums_identified_family_income(self) -> None:
+        bank = self.tmp / "income.ofx"
+        bank.write_text(file("bank", [
+            row("20260305", "5000.00", "Empresa Ficticia", fitid("20260305", 10)),
+            row("20260306", "750.00", "Cliente Ficticio", fitid("20260306", 11)),
+            row("20260307", "125.00", "Entrada sem classificar", fitid("20260307", 12)),
+        ], "5875.00", "20260301", "20260331"), encoding="utf-8")
+        self.tool("import_file", path=str(bank), member="owner")
+        self.tool("add_rule", pattern="empresa ficticia", category="income.salary", direction="in")
+        self.tool("add_rule", pattern="cliente ficticio", category="income.freelance", direction="in")
+
+        report = self.tool("income_report", month="2026-03")
+
+        self.assertEqual((report["total"], report["member"]), ("R$ 5.750,00", "todos"))
+        self.assertEqual([(r["key"], r["total"]) for r in report["rows"]], [
+            ("income.salary", "R$ 5.000,00"),
+            ("income.freelance", "R$ 750,00"),
+        ])
+        self.assertEqual(report["unclassified"], {"total": "R$ 125,00", "entries": 1})
+
     def test_em6_one_entry_classified_by_hand(self) -> None:
         self.load()
         entry = self.tool("list_entries", name="misteriosa")["rows"][0]["entry"]
@@ -137,8 +160,52 @@ class ExpensesMcpTest(unittest.TestCase):
         labels = self.tool("list_categories")["categories"]
         for category in re.findall(r"`((?:non_spending|food)\.\w+)`", text):
             self.assertIn(category, labels)
-        fields = {"new_account", "already_imported", "due_estimated", "missing_bills"}
+        fields = {"new_account", "already_imported", "due_estimated", "missing_bills", "goal_alerts", "data_until"}
         self.assertLessEqual(set(re.findall(r"`([a-z]+_[a-z_]+)`", text)), set(TOOLS) | fields)
+
+    def test_em10_goal_warns_once_when_it_is_crossed(self) -> None:
+        self.tool("set_goal", category="food", amount="R$ 1.500,00")
+        self.tool("set_goal", category="total", amount="5000")
+        self.assertNotIn("goal_alerts", self.load())
+        alert = self.tool("add_rule", pattern="bistro", category="food.restaurants")["goal_alerts"]
+        self.assertEqual([(r["category"], r["spent"], r["left"], r["percent"], r["level"]) for r in alert["rows"]],
+                         [("food", "R$ 1.234,50", "R$ 265,50", "82%", "near")])
+        entry = self.tool("list_entries", name="misteriosa")["rows"][0]["entry"]
+        self.assertNotIn("goal_alerts", self.tool("classify_entry", entry=entry, category="shopping.home_decor"))
+        report = self.tool("goal_report")
+        self.assertEqual((report["month"], report["uncategorized"], [g["category"] for g in report["goals"]]), ("2026-02", "R$ 0,00", ["total", "food"]))
+        self.assertEqual(report["data_until"], [{"source": "card", "member": "owner", "until": "2026-02-26"}])
+        self.tool("remove_goal", category="food")
+        self.assertEqual(len(self.tool("goal_report")["goals"]), 1)
+
+    def test_em11_bad_goals_are_refused(self) -> None:
+        for amount in ("0", "-10", "mil", "1.5", "10,999", ""):
+            self.refused("set_goal", category="food", amount=amount)
+        for category in ("nope", "uncategorized", "income.salary", "non_spending"):
+            self.refused("set_goal", category=category, amount="100")
+        self.refused("remove_goal", category="food")
+        self.assertEqual([cents(t) for t in ("1500", "1.500", "1.500,00", "R$ 1500,5")], [150000, 150000, 150000, 150050])
+
+    def test_em12_family_group_never_sees_income_nor_undoes(self) -> None:
+        bank = self.tmp / "bank.ofx"
+        bank.write_text(file("bank", [row("20260305", "5000.00", "Empresa Ficticia", fitid("20260305", 10)),
+                                      row("20260306", "-40.00", "Loja Misteriosa", fitid("20260306", 11))], "1.00", "20260301", "20260331"), encoding="utf-8")
+        self.tool("import_file", path=str(bank), member="owner")
+        self.tool("add_rule", pattern="empresa ficticia", category="income.salary", direction="in")
+        rule = self.tool("list_rules")["rules"][0]["rule"]
+        self.tool("remove_rule", rule=rule)
+        self.stop()
+        self.start(EXPENSES_SHARED="1")
+        names = {t["name"] for t in self.ask("tools/list")["result"]["tools"]}
+        self.assertEqual(set(TOOLS) - names, {"income_report", "undo_import", "remove_rule"})
+        self.refused("income_report")
+        self.refused("undo_import", document=1)
+        self.assertEqual([r["name"] for r in self.tool("list_pending")["rows"]], ["Loja Misteriosa"])
+        self.assertIn("renda", self.refused("add_rule", pattern="empresa ficticia", category="income.salary"))
+        self.assertEqual(self.tool("add_rule", pattern="empresa ficticia", category="non_spending.own_transfer")["names"], [])
+        for name in ("list_pending", "list_entries", "spending_report", "goal_report", "goal_history"):
+            self.assertNotIn("Empresa", json.dumps(self.tool(name)))
+            self.assertNotIn("5.000,00", json.dumps(self.tool(name)))
 
 
 if __name__ == "__main__":

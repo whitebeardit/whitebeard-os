@@ -15,6 +15,11 @@ Then send the OFX file to your assistant in a private chat, or ask "how much did
 - Company documents belong to the company's finance skill, if there is one. When it isn't clear, the assistant asks.
 - The assistant suggests categories; a rule is only saved after you confirm it.
 
+- Goals are monthly limits for the family: the total, a group or a category. The assistant warns at 80% and at 100%, when an
+  import or a new category makes a goal cross that line.
+- For a family group, run the server with `EXPENSES_SHARED=1`: income is never shown, and undoing an import or removing a
+  rule is not available there. Everyone in the group sees all the spending.
+
 ## Command line
 
 `ofx_reader.py` reads Nubank's OFX exports (checking account statement and credit card bill), types each entry and
@@ -35,10 +40,13 @@ python3 addons/expenses/expenses.py pending                          # what stil
 python3 addons/expenses/expenses.py rule-add "corner gym" health.gym_sports
 python3 addons/expenses/expenses.py report --month 2026-03           # groups; add --path food, then --path food.restaurants
 python3 addons/expenses/expenses.py report --month 2026-03 --basis accrual
+python3 addons/expenses/expenses.py goal-set food 150000             # in cents; `goals` shows the progress
 ```
 
 - **Cash** (default) counts card purchases on the day the bill was paid; unpaid bills and future installments are a
   forecast. **Accrual** counts the whole purchase on the day it was made.
+- **Monthly** counts each purchase on the day it was made and only the month's installment. Goals use it, so a card
+  purchase shows up before the bill is paid.
 - A category comes from, in order: your choice for that entry, your rules, `keywords.json`. What is left goes to `pending`.
 - `undetailed` in the report is money that left the account for purchases the database hasn't seen (a card bill that was
   not imported, or a transfer to a family member). It is not part of the total.

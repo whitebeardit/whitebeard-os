@@ -4,26 +4,33 @@ arquivos, classifica e responde quanto foi gasto. Só biblioteca padrão.
 
 Os dados ficam em $JARVIS_DATA/expenses. Todo valor sai pronto para mostrar ("R$ 1.234,56"), porque quem lê é um modelo
 de linguagem e ele não deve somar nem converter nada.
+
+Com EXPENSES_SHARED=1 (assistente de um grupo da família), a renda não aparece e não dá para desfazer nem apagar: quem
+garante isso é o servidor, não a instrução dada ao modelo.
 """
 from __future__ import annotations
 
 import json
+import os
 import re
 import sqlite3
 import sys
 from datetime import date
 from pathlib import Path
 
+import goals
 import ofx_reader
 from ofx_reader import OfxError
 from report import BASES, Report
-from store import METHODS, OWNER, UNCATEGORIZED, Store, StoreError, data_dir
+from store import METHODS, OWNER, UNCATEGORIZED, Store, StoreError, data_dir, member_key
 
 MAX_ROWS = 50
+SHARED = os.environ.get("EXPENSES_SHARED") == "1"
+OWNER_TOOLS = ("income_report", "undo_import", "remove_rule")
 TEXT, NUMBER = {"type": "string"}, {"type": "integer"}
 PATH = {**TEXT, "description": "grupo ou categoria, ex.: food ou food.restaurants"}
 MONTH = {**TEXT, "description": "AAAA-MM; sem ele, o período inteiro"}
-BASIS = {**TEXT, "enum": list(BASES), "description": "cash (padrão): quando o dinheiro saiu; accrual: a compra inteira no dia em que foi feita"}
+BASIS = {**TEXT, "enum": list(BASES), "description": "cash (padrão): quando o dinheiro saiu; accrual: a compra inteira no dia em que foi feita; monthly: cada compra no dia em que foi feita e, do parcelado, só a parcela do mês (a conta das metas)"}
 MEMBER = {**TEXT, "description": f"de quem é: {OWNER} para o dono, ou o primeiro nome da pessoa da família"}
 ONLY_MEMBER = {**TEXT, "description": "só os gastos desta pessoa. Deixe de fora para o total da família, inclusive em \"quanto gastei\"; "
                f"use só quando perguntarem de uma pessoa específica ({OWNER} é o dono)"}
@@ -33,6 +40,14 @@ LIMIT = {**NUMBER, "minimum": 1, "maximum": MAX_ROWS}
 def money(value: int) -> str:
     whole, part = divmod(abs(value), 100)
     return f"{'-' if value < 0 else ''}R$ {whole:,}".replace(",", ".") + f",{part:02d}"
+
+
+def cents(text: str) -> int:
+    """"1500", "1.500", "1.500,00" e "R$ 1500,5" → centavos."""
+    m = re.fullmatch(r"(?:R\$)?\s*(\d{1,3}(?:\.\d{3})+|\d+)(?:,(\d{1,2}))?", text.strip())
+    if not m:
+        raise StoreError("valor inválido: escreva como 1.500,00")
+    return int(m.group(1).replace(".", "")) * 100 + int((m.group(2) or "0").ljust(2, "0"))
 
 
 def check_month(month: str | None) -> str | None:
@@ -49,6 +64,25 @@ def check_path(store: Store, path: str | None) -> str | None:
     return path
 
 
+def goal_rows(rows: list[dict]) -> list[dict]:
+    return [{**r, **{k: money(r[k]) for k in ("goal", "spent", "left")}, "percent": f"{r['percent']}%"} for r in rows]
+
+
+def with_goals(store: Store, change) -> dict:
+    """Roda a mudança e junta em `goal_alerts` as metas que passaram de 80% ou de 100% por causa dela."""
+    old = goals.latest_month(store)
+    before = goals.progress(store, old)
+    result, month = change(), goals.latest_month(store)
+    alerts = goals.crossed(before if month == old else [], goals.progress(store, month))
+    return {**result, "goal_alerts": {"month": month, "rows": goal_rows(alerts)}} if alerts else result
+
+
+def not_income(category: str) -> str:
+    if SHARED and category.split(".")[0] == "income":
+        raise StoreError("renda só é tratada pelo dono, na conversa privada")
+    return category
+
+
 def import_file(store: Store, path: str, due: str | None = None, member: str | None = None) -> dict:
     file = Path(path).expanduser()
     if file.suffix.lower() != ".ofx":
@@ -63,7 +97,7 @@ def import_file(store: Store, path: str, due: str | None = None, member: str | N
                 "entries": len(st.entries), "ask": "Esta conta é nova: é pessoal ou da empresa? Se for pessoal, de quem é?",
                 "next": "PARE: faça a pergunta e espere a resposta. Não suponha que é do dono, mesmo que ele tenha enviado o arquivo. "
                         "Depois: pessoal, chame de novo com member; da empresa, não importe"}
-    result = store.import_file(file, date.fromisoformat(due) if due else None, member)
+    result = with_goals(store, lambda: store.import_file(file, date.fromisoformat(due) if due else None, member))
     rows = store.db.execute(
         "SELECT s.due, s.due_estimated, a.member FROM statements s JOIN accounts a ON a.id = s.account_id WHERE s.document_id = ?",
         (result["document"],)).fetchone()
@@ -87,7 +121,7 @@ def list_documents(store: Store) -> dict:
 
 
 def list_pending(store: Store, limit: int = 10) -> dict:
-    rows = store.pending()
+    rows = [r for r in store.pending() if not SHARED or r["direction"] == "out"]
     return {"names": len(rows), "entries": sum(r["entries"] for r in rows), "shown": min(limit, len(rows)),
             "rows": [{"name": r["merchant"], **{k: v for k, v in r.items() if k != "merchant"}, "total": money(r["total"])}
                      for r in rows[:limit]]}
@@ -99,9 +133,10 @@ def list_categories(store: Store) -> dict:
 
 def add_rule(store: Store, pattern: str, category: str, member: str | None = None, method: str | None = None,
              direction: str | None = None) -> dict:
-    result = store.add_rule(pattern, category, member, method, direction)
-    names = store.db.execute("SELECT DISTINCT merchant FROM entries WHERE decided_by = ? ORDER BY merchant LIMIT 10",
-                             (f"rule:{result['rule']}",))
+    not_income(category)
+    result = with_goals(store, lambda: store.add_rule(pattern, category, member, method, direction))
+    names = store.db.execute("SELECT DISTINCT merchant FROM entries WHERE decided_by = ? AND (amount < 0 OR NOT ?) ORDER BY merchant LIMIT 10",
+                             (f"rule:{result['rule']}", SHARED))
     return {**result, "label": store.taxonomy.labels[category], "names": [r[0] for r in names]}
 
 
@@ -112,12 +147,17 @@ def remove_rule(store: Store, rule: int) -> dict:
 
 def list_rules(store: Store) -> dict:
     return {"rules": [dict(r) for r in store.db.execute(
-        "SELECT id AS rule, pattern, category, member, method, direction FROM rules ORDER BY id")]}
+        "SELECT id AS rule, pattern, category, member, method, direction FROM rules ORDER BY id")
+        if not SHARED or (r["direction"] != "in" and not r["category"].startswith("income."))]}
 
 
 def classify_entry(store: Store, entry: str, category: str, member: str | None = None) -> dict:
-    store.classify_entry(entry, category, member)
-    return {"entry": entry, "category": category, "label": store.taxonomy.labels[category]}
+    not_income(category)
+
+    def change() -> dict:
+        store.classify_entry(entry, category, member)
+        return {"entry": entry, "category": category, "label": store.taxonomy.labels[category]}
+    return with_goals(store, change)
 
 
 def spending_report(store: Store, month: str | None = None, path: str | None = None, basis: str = "cash",
@@ -130,6 +170,30 @@ def spending_report(store: Store, month: str | None = None, path: str | None = N
         out["undetailed"] = {"card_bills": money(s["undetailed"]["card_bills"]),
                              "family": {m: money(v) for m, v in s["undetailed"]["family"].items()}}
     return out
+
+
+def income_report(store: Store, month: str | None = None, member: str | None = None) -> dict:
+    month, member = check_month(month), member_key(member)
+    rows = store.db.execute(
+        "SELECT e.amount, e.category FROM entries e JOIN accounts a ON a.id = e.account_id"
+        " WHERE a.source = 'bank' AND e.amount > 0"
+        " AND (? IS NULL OR substr(e.posted, 1, 7) = ?)"
+        " AND (? IS NULL OR e.member = ?)",
+        (month, month, member, member),
+    ).fetchall()
+    totals: dict[str, int] = {}
+    unclassified = []
+    for row in rows:
+        if row["category"].startswith("income."):
+            totals[row["category"]] = totals.get(row["category"], 0) + row["amount"]
+        elif row["category"] == UNCATEGORIZED:
+            unclassified.append(row["amount"])
+    total = sum(totals.values())
+    return {"month": month, "member": member or "todos", "total": money(total), "rows": [
+        {"key": key, "label": store.taxonomy.labels[key], "total": money(value),
+         "share": f"{100 * value / total:.0f}%" if total else None}
+        for key, value in sorted(totals.items(), key=lambda item: (-item[1], item[0]))
+    ], "unclassified": {"total": money(sum(unclassified)), "entries": len(unclassified)}}
 
 
 def list_entries(store: Store, month: str | None = None, path: str | None = None, basis: str = "cash",
@@ -146,6 +210,29 @@ def list_entries(store: Store, month: str | None = None, path: str | None = None
 
 def missing_bills(store: Store) -> dict:
     return {"missing": [{"start": g["start"], "end": g["end"]} for g in Report(store).gaps()]}
+
+
+def set_goal(store: Store, category: str, amount: str) -> dict:
+    goals.set_goal(store, category, cents(amount))
+    return goal_report(store)
+
+
+def remove_goal(store: Store, category: str) -> dict:
+    goals.remove_goal(store, category)
+    return {"category": category, "status": "removed"}
+
+
+def goal_report(store: Store, month: str | None = None) -> dict:
+    month = check_month(month) or goals.latest_month(store)
+    waiting = sum(i.amount for i in Report(store).items("monthly", month, UNCATEGORIZED))
+    return {"month": month, "goals": goal_rows(goals.progress(store, month)), "uncategorized": money(waiting),
+            "data_until": goals.data_until(store)}
+
+
+def goal_history(store: Store, months: int = 3) -> dict:
+    h = goals.history(store, months)
+    return {**h, "rows": [{**r, "average": money(r["average"]), "months": {m: money(v) for m, v in r["months"].items()}}
+                          for r in h["rows"]]}
 
 
 # nome → (função, descrição, parâmetros, obrigatórios)
@@ -175,11 +262,24 @@ TOOLS = {
     "spending_report": (spending_report, "Total gasto e a divisão um nível abaixo de `path`: grupos, depois categorias, depois nomes. "
                         "`forecast` é a parte ainda não paga; `undetailed` saiu da conta mas não está no total.",
                         {"month": MONTH, "path": PATH, "basis": BASIS, "member": ONLY_MEMBER}, []),
+    "income_report": (income_report, "Total de receitas identificadas da família, dividido por categoria. Também informa entradas "
+                      "positivas ainda sem classificação.", {"month": MONTH, "member": ONLY_MEMBER}, []),
     "list_entries": (list_entries, "As compras, uma a uma, da maior para a menor: o último nível do detalhe.",
                      {"month": MONTH, "path": PATH, "basis": BASIS, "member": ONLY_MEMBER,
                       "name": {**TEXT, "description": "parte do nome do estabelecimento"}, "limit": LIMIT}, []),
     "missing_bills": (missing_bills, "Períodos sem fatura entre duas faturas importadas do mesmo cartão.", {}, []),
+    "goal_report": (goal_report, "As metas do mês: valor, quanto já foi, quanto falta e `level` (ok, near a partir de 80%, over a partir "
+                    "de 100%). `uncategorized` é gasto que ainda não entrou em nenhuma meta de categoria; `data_until` diz até que "
+                    "dia há dados de cada conta.", {"month": {**TEXT, "description": "AAAA-MM; sem ele, o mês mais novo com lançamento"}}, []),
+    "goal_history": (goal_history, "Gasto por grupo nos últimos meses, para propor metas. `complete: false` é mês sem todos os arquivos.",
+                     {"months": {**NUMBER, "minimum": 1, "maximum": 12, "description": "quantos meses; padrão 3"}}, []),
+    "set_goal": (set_goal, "Cria ou muda uma meta mensal da família. Só depois de a pessoa confirmar a categoria e o valor.",
+                 {"category": {**TEXT, "description": "total, um grupo (food) ou uma categoria (food.restaurants)"},
+                  "amount": {**TEXT, "description": "valor por mês em reais, ex.: 1.500,00"}}, ["category", "amount"]),
+    "remove_goal": (remove_goal, "Apaga uma meta. Só depois de a pessoa confirmar.", {"category": TEXT}, ["category"]),
 }
+if SHARED:
+    TOOLS = {k: v for k, v in TOOLS.items() if k not in OWNER_TOOLS}
 
 
 def check_arguments(name: str, args: object) -> dict:

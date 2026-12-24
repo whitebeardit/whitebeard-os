@@ -108,6 +108,26 @@ class ExpensesMcpTest(unittest.TestCase):
         self.assertEqual((whole["total"], whole["member"]), ("R$ 1.300,00", "todos"))
         self.assertEqual((ana["total"], ana["member"]), ("R$ 1.234,50", "ana"))
 
+    def test_em5_income_report_sums_identified_family_income(self) -> None:
+        bank = self.tmp / "income.ofx"
+        bank.write_text(file("bank", [
+            row("20260305", "5000.00", "Empresa Ficticia", fitid("20260305", 10)),
+            row("20260306", "750.00", "Cliente Ficticio", fitid("20260306", 11)),
+            row("20260307", "125.00", "Entrada sem classificar", fitid("20260307", 12)),
+        ], "5875.00", "20260301", "20260331"), encoding="utf-8")
+        self.tool("import_file", path=str(bank), member="owner")
+        self.tool("add_rule", pattern="empresa ficticia", category="income.salary", direction="in")
+        self.tool("add_rule", pattern="cliente ficticio", category="income.freelance", direction="in")
+
+        report = self.tool("income_report", month="2026-03")
+
+        self.assertEqual((report["total"], report["member"]), ("R$ 5.750,00", "todos"))
+        self.assertEqual([(r["key"], r["total"]) for r in report["rows"]], [
+            ("income.salary", "R$ 5.000,00"),
+            ("income.freelance", "R$ 750,00"),
+        ])
+        self.assertEqual(report["unclassified"], {"total": "R$ 125,00", "entries": 1})
+
     def test_em6_one_entry_classified_by_hand(self) -> None:
         self.load()
         entry = self.tool("list_entries", name="misteriosa")["rows"][0]["entry"]

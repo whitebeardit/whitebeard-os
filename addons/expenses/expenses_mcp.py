@@ -17,7 +17,7 @@ from pathlib import Path
 import ofx_reader
 from ofx_reader import OfxError
 from report import BASES, Report
-from store import METHODS, OWNER, UNCATEGORIZED, Store, StoreError, data_dir
+from store import METHODS, OWNER, UNCATEGORIZED, Store, StoreError, data_dir, member_key
 
 MAX_ROWS = 50
 TEXT, NUMBER = {"type": "string"}, {"type": "integer"}
@@ -132,6 +132,30 @@ def spending_report(store: Store, month: str | None = None, path: str | None = N
     return out
 
 
+def income_report(store: Store, month: str | None = None, member: str | None = None) -> dict:
+    month, member = check_month(month), member_key(member)
+    rows = store.db.execute(
+        "SELECT e.amount, e.category FROM entries e JOIN accounts a ON a.id = e.account_id"
+        " WHERE a.source = 'bank' AND e.amount > 0"
+        " AND (? IS NULL OR substr(e.posted, 1, 7) = ?)"
+        " AND (? IS NULL OR e.member = ?)",
+        (month, month, member, member),
+    ).fetchall()
+    totals: dict[str, int] = {}
+    unclassified = []
+    for row in rows:
+        if row["category"].startswith("income."):
+            totals[row["category"]] = totals.get(row["category"], 0) + row["amount"]
+        elif row["category"] == UNCATEGORIZED:
+            unclassified.append(row["amount"])
+    total = sum(totals.values())
+    return {"month": month, "member": member or "todos", "total": money(total), "rows": [
+        {"key": key, "label": store.taxonomy.labels[key], "total": money(value),
+         "share": f"{100 * value / total:.0f}%" if total else None}
+        for key, value in sorted(totals.items(), key=lambda item: (-item[1], item[0]))
+    ], "unclassified": {"total": money(sum(unclassified)), "entries": len(unclassified)}}
+
+
 def list_entries(store: Store, month: str | None = None, path: str | None = None, basis: str = "cash",
                  member: str | None = None, name: str | None = None, limit: int = 20) -> dict:
     items = Report(store).items(basis, check_month(month), check_path(store, path), member)
@@ -175,6 +199,8 @@ TOOLS = {
     "spending_report": (spending_report, "Total gasto e a divisão um nível abaixo de `path`: grupos, depois categorias, depois nomes. "
                         "`forecast` é a parte ainda não paga; `undetailed` saiu da conta mas não está no total.",
                         {"month": MONTH, "path": PATH, "basis": BASIS, "member": ONLY_MEMBER}, []),
+    "income_report": (income_report, "Total de receitas identificadas da família, dividido por categoria. Também informa entradas "
+                      "positivas ainda sem classificação.", {"month": MONTH, "member": ONLY_MEMBER}, []),
     "list_entries": (list_entries, "As compras, uma a uma, da maior para a menor: o último nível do detalhe.",
                      {"month": MONTH, "path": PATH, "basis": BASIS, "member": ONLY_MEMBER,
                       "name": {**TEXT, "description": "parte do nome do estabelecimento"}, "limit": LIMIT}, []),

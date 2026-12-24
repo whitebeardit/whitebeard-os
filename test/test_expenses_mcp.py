@@ -163,7 +163,7 @@ class ExpensesMcpTest(unittest.TestCase):
         labels = self.tool("list_categories")["categories"]
         for category in re.findall(r"`((?:non_spending|food)\.\w+)`", text):
             self.assertIn(category, labels)
-        fields = {"new_account", "already_imported", "due_estimated", "missing_bills", "goal_alerts", "data_until", "already_added", "not_in_statement"}
+        fields = {"new_account", "already_imported", "due_estimated", "missing_bills", "goal_alerts", "data_until", "basis_label", "already_added", "not_in_statement"}
         self.assertLessEqual(set(re.findall(r"`([a-z]+_[a-z_]+)`", text)), set(TOOLS) | fields)
 
     def test_em10_goal_warns_once_when_it_is_crossed(self) -> None:

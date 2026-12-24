@@ -70,6 +70,11 @@ def now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
+def money(value: int) -> str:
+    whole, part = divmod(abs(value), 100)
+    return f"{'-' if value < 0 else ''}R$ {whole:,}".replace(",", ".") + f",{part:02d}"
+
+
 def cents(value: Decimal) -> int:
     scaled = value * 100
     if scaled != scaled.to_integral_value():

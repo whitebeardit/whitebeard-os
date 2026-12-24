@@ -18,12 +18,13 @@ import sys
 from datetime import date
 from pathlib import Path
 
+import dashboard
 import goals
 import ofx_reader
 import receipts
 from ofx_reader import OfxError
 from report import BASES, Report
-from store import METHODS, OWNER, UNCATEGORIZED, Store, StoreError, data_dir, member_key
+from store import METHODS, OWNER, UNCATEGORIZED, Store, StoreError, data_dir, member_key, money
 
 MAX_ROWS = 50
 SHARED = os.environ.get("EXPENSES_SHARED") == "1"
@@ -36,11 +37,6 @@ MEMBER = {**TEXT, "description": f"de quem é: {OWNER} para o dono, ou o primeir
 ONLY_MEMBER = {**TEXT, "description": "só os gastos desta pessoa. Deixe de fora para o total da família, inclusive em \"quanto gastei\"; "
                f"use só quando perguntarem de uma pessoa específica ({OWNER} é o dono)"}
 LIMIT = {**NUMBER, "minimum": 1, "maximum": MAX_ROWS}
-
-
-def money(value: int) -> str:
-    whole, part = divmod(abs(value), 100)
-    return f"{'-' if value < 0 else ''}R$ {whole:,}".replace(",", ".") + f",{part:02d}"
 
 
 def cents(text: str) -> int:
@@ -254,6 +250,13 @@ def goal_report(store: Store, month: str | None = None) -> dict:
             "data_until": goals.data_until(store)}
 
 
+def create_dashboard(store: Store, month: str | None = None) -> dict:
+    made = dashboard.create(store, check_month(month) or goals.latest_month(store))
+    files = [made[k] for k in ("image", "file") if made[k]]
+    return {**made, "send": "\n".join(f"MEDIA:{f}" for f in files),
+            "next": "Para enviar os arquivos, ponha as linhas de `send`, sem mudar nada, no fim da resposta."}
+
+
 def goal_history(store: Store, months: int = 3) -> dict:
     h = goals.history(store, months)
     return {**h, "rows": [{**r, "average": money(r["average"]), "months": {m: money(v) for m, v in r["months"].items()}}
@@ -314,6 +317,9 @@ TOOLS = {
     "goal_report": (goal_report, "As metas do mês: valor, quanto já foi, quanto falta e `level` (ok, near a partir de 80%, over a partir "
                     "de 100%). `uncategorized` é gasto que ainda não entrou em nenhuma meta de categoria; `data_until` diz até que "
                     "dia há dados de cada conta.", {"month": {**TEXT, "description": "AAAA-MM; sem ele, o mês mais novo com lançamento"}}, []),
+    "create_dashboard": (create_dashboard, "Cria o painel do mês: uma imagem com os gráficos e um arquivo que abre no navegador e desce até "
+                         "cada loja. Use quando pedirem painel, dashboard, gráfico ou relatório visual dos gastos.",
+                         {"month": {**TEXT, "description": "AAAA-MM; sem ele, o mês mais novo com lançamento"}}, []),
     "goal_history": (goal_history, "Gasto por grupo nos últimos meses, para propor metas. `complete: false` é mês sem todos os arquivos.",
                      {"months": {**NUMBER, "minimum": 1, "maximum": 12, "description": "quantos meses; padrão 3"}}, []),
     "set_goal": (set_goal, "Cria ou muda uma meta mensal da família. Só depois de a pessoa confirmar a categoria e o valor.",

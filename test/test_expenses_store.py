@@ -1,4 +1,4 @@
-"""Banco, classificação e totais do add-on expenses (ES1–ES25). Todos os dados são inventados."""
+"""Banco, classificação e totais do add-on expenses (ES1–ES26). Todos os dados são inventados."""
 from __future__ import annotations
 
 import json
@@ -285,6 +285,16 @@ class ExpensesStoreTest(unittest.TestCase):
         self.store.db.execute("DROP TABLE goals")
         with Store(self.store.folder) as again:
             self.assertEqual(goals.progress(again, "2026-02"), [])
+
+    def test_es26_work_is_spending_but_not_part_of_the_total_goal(self) -> None:
+        self.feb()
+        goals.set_goal(self.store, "total", 100000)
+        self.store.add_rule("spotify", "work.work_software", member="spouse")
+        self.assertEqual(self.total("monthly", "2026-02", "work")[0], 5000)
+        self.assertEqual(self.total("monthly", "2026-02")[0], 45175)
+        self.assertEqual(goals.progress(self.store, "2026-02")[0]["spent"], 40175)
+        goals.set_goal(self.store, "work", 10000)
+        self.assertEqual(goals.progress(self.store, "2026-02")[1]["spent"], 5000)
 
     def test_es17_due_date_gaps_permissions_and_command_line(self) -> None:
         self.feb(due=date(2026, 3, 9))

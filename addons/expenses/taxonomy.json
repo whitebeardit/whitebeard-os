@@ -1,5 +1,5 @@
 {
-  "version": 2,
+  "version": 3,
   "groups": {
     "housing": {
       "label": "Moradia",
@@ -146,6 +146,16 @@
       "categories": {
         "income_tax": "Imposto de renda",
         "other_taxes": "Outros impostos"
+      }
+    },
+    "work": {
+      "label": "Trabalho",
+      "categories": {
+        "work_software": "Sistemas e plataformas",
+        "work_courses": "Cursos e congressos",
+        "work_fees": "Conselho, taxas e credenciamento",
+        "work_supplies": "Materiais e equipamentos",
+        "work_other": "Outros do trabalho"
       }
     },
     "giving": {

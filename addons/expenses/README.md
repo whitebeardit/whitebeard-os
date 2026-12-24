@@ -17,6 +17,7 @@ Then send the OFX file to your assistant in a private chat, or ask "how much did
 
 - Goals are monthly limits for the family: the total, a group or a category. The assistant warns at 80% and at 100%, when an
   import or a new category makes a goal cross that line.
+- `work` is for what a self-employed family member spends on their job. It is part of the spending, but not of the total goal.
 - For a family group, run the server with `EXPENSES_SHARED=1`: income is never shown, and undoing an import or removing a
   rule is not available there. Everyone in the group sees all the spending.
 

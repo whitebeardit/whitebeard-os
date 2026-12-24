@@ -11,7 +11,8 @@ from datetime import date, datetime, timedelta
 from report import Report, add_months
 from store import UNCATEGORIZED, Store, StoreError, now
 
-TOTAL = "total"  # meta para o gasto inteiro da família
+TOTAL = "total"  # meta para o gasto inteiro da casa
+WORK = "work"  # custo do trabalho de alguém da família: aparece no gasto, mas não na meta do total
 NEAR = 80  # por cento
 LEVELS = ("ok", "near", "over")
 
@@ -47,7 +48,7 @@ def progress(store: Store, month: str) -> list[dict]:
     rows = []
     for g in store.db.execute("SELECT category, amount FROM goals ORDER BY category = 'total' DESC, category"):
         path, goal = g["category"], g["amount"]
-        spent = sum(i.amount for i in items if path == TOTAL or i.category == path or i.category.startswith(path + "."))
+        spent = sum(i.amount for i in items if (path == TOTAL and not i.category.startswith(WORK + ".")) or i.category == path or i.category.startswith(path + "."))
         level = "over" if spent >= goal else "near" if spent * 100 >= goal * NEAR else "ok"
         rows.append({"category": path, "label": "Total da família" if path == TOTAL else store.taxonomy.labels[path],
                      "goal": goal, "spent": spent, "left": goal - spent, "percent": spent * 100 // goal, "level": level})

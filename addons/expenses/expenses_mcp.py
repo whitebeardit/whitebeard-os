@@ -157,12 +157,18 @@ def classify_entry(store: Store, entry: str, category: str, member: str | None =
     return with_goals(store, change)
 
 
+BASIS_LABEL = {"cash": "pelo dia em que o dinheiro saiu", "accrual": "pelo valor inteiro da compra, no dia em que foi feita",
+               "monthly": "pelo dia da compra, com só a parcela do mês"}
+
+
 def spending_report(store: Store, month: str | None = None, path: str | None = None, basis: str = "cash",
                     member: str | None = None) -> dict:
     s = Report(store).summary(basis, check_month(month), check_path(store, path), member)
     out = {**s, "member": member or "todos", "total": money(s["total"]), "forecast": money(s["forecast"]), "names": len(s["rows"]), "rows": [
         {**r, "total": money(r["total"]), "forecast": money(r["forecast"]),
          "share": f"{100 * r['total'] / s['total']:.0f}%" if s["total"] > 0 else None} for r in s["rows"][:MAX_ROWS]]}
+    out["basis_label"] = BASIS_LABEL[s["basis"]]
+    out["data_until"] = goals.data_until(store)
     if s["undetailed"]:
         out["undetailed"] = {"card_bills": money(s["undetailed"]["card_bills"]),
                              "family": {m: money(v) for m, v in s["undetailed"]["family"].items()}}
@@ -288,7 +294,8 @@ TOOLS = {
                         "category": {**TEXT, "description": "identificador completo, ex.: food.restaurants"}, "member": MEMBER},
                        ["entry", "category"]),
     "spending_report": (spending_report, "Total gasto e a divisão um nível abaixo de `path`: grupos, depois categorias, depois nomes. "
-                        "`forecast` é a parte ainda não paga; `undetailed` saiu da conta mas não está no total.",
+                        "`forecast` é a parte ainda não paga; `undetailed` saiu da conta mas não está no total. Ao dizer o total, diga a "
+                        "conta usada (`basis_label`) e até que dia há dados de cada conta (`data_until`).",
                         {"month": MONTH, "path": PATH, "basis": BASIS, "member": ONLY_MEMBER}, []),
     "income_report": (income_report, "Total de receitas identificadas da família, dividido por categoria. Também informa entradas "
                       "positivas ainda sem classificação.", {"month": MONTH, "member": ONLY_MEMBER}, []),

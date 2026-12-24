@@ -51,6 +51,7 @@ BANK_TEXT = (
 # " - CPF/CNPJ - banco ..." e " (Transferência enviada)" depois do nome
 AFTER_NAME = re.compile(r"\s+-\s+(?:[•*\d][•*\d.\-/]{8,}).*$|\s+\((?:Transferência|Pix)[^)]*\)$", re.I)
 REFUND_OF = re.compile(r'Estorno de "(.+?)"')
+ROUNDING = 2  # centavos que o total da fatura pode variar em relação à soma dos lançamentos
 FILE_DUE = re.compile(r"(\d{4}-\d{2}-\d{2})\.ofx$", re.I)
 
 
@@ -164,7 +165,7 @@ class Store:
             raw = f.read(ofx_reader.MAX_BYTES + 1)
         st = ofx_reader.parse(raw)
         if st.problems:
-            raise StoreError("arquivo recusado: " + "; ".join(st.problems))
+            self.check_carry_over(st)
         if st.currency not in ("", "BRL"):
             raise StoreError(f"moeda não suportada: {st.currency}")
         if due is None and st.source == "card" and (m := FILE_DUE.search(path.name)):
@@ -206,6 +207,26 @@ class Store:
         after = {r[0] for r in self.db.execute("SELECT id FROM entries")}
         return {"document": doc, "status": "imported", "source": st.source, "start": st.start.isoformat(), "end": st.end.isoformat(),
                 "added": len(after - before), "removed": len(before - after)}
+
+    def check_carry_over(self, st: ofx_reader.Statement) -> None:
+        """Recusa o arquivo com problema, a não ser que a diferença do total seja exatamente o que ficou da fatura anterior
+        (o banco pode somar isso no total sem criar um lançamento) ou centavos de arredondamento."""
+        refused = "arquivo recusado: " + "; ".join(st.problems)
+        if [p.split(":")[0] for p in st.problems] != ["total_mismatch"]:
+            raise StoreError(refused)
+        missing = cents(st.balance - sum(e.amount for e in st.entries if e.kind != "bill_payment"))
+        if abs(missing) <= ROUNDING:
+            return
+        previous = self.db.execute(
+            "SELECT s.balance FROM statements s JOIN accounts a ON a.id = s.account_id"
+            " WHERE a.source = ? AND a.bank_id = ? AND a.number = ? AND s.end = ?",
+            (st.source, st.bank_id, st.account_id, st.start.isoformat())).fetchone()
+        if not previous:
+            raise StoreError(f"{refused}. A diferença pode ser o que ficou da fatura anterior: importe primeiro a fatura deste "
+                             f"cartão que fechou em {st.start:%d/%m/%Y} e depois tente esta de novo")
+        left = (previous["balance"] or 0) + sum(cents(e.amount) for e in st.entries if e.kind == "bill_payment")
+        if left >= 0 or abs(left - missing) > ROUNDING:
+            raise StoreError(refused)
 
     def insert_statement(self, st: ofx_reader.Statement, doc: int, due: date | None) -> int:
         ident = (st.source, st.bank_id, st.account_id)

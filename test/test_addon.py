@@ -148,6 +148,11 @@ class AddonTest(unittest.TestCase):
         env = self.hermes_mcp()["mcp_env"]["env"]
         self.assertEqual(env["JARVIS_TENANT"], "example")  # o add-on não escolhe o tenant
         self.assertEqual(env["JARVIS_DATA"], str(self.user / ".example"))
+        # o Claude Code recebe os mesmos dois valores
+        script = (self.home / "render" / "claude-mcp.sh").read_text(encoding="utf-8")
+        line = next(x for x in script.splitlines() if "claude mcp add" in x and "mcp_env" in x)
+        self.assertIn('"JARVIS_TENANT=example"', line)
+        self.assertIn(f'"JARVIS_DATA={self.user / ".example"}"', line)
         # MCP do tenant não muda
         self.assertNotIn("JARVIS_TENANT", self.hermes_mcp().get("example_tools", {}).get("env", {}))
 

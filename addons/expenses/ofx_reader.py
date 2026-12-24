@@ -11,6 +11,8 @@ O que o formato do Nubank tem de particular:
 - o pagamento da fatura tem o mesmo FITID no extrato e na fatura (é o que liga os dois arquivos);
 - o que se paga antes do fechamento abate a própria fatura. O arquivo não distingue esse pagamento do da fatura
   anterior; o leitor deduz pelo total e marca `prepayment`;
+- o que ficou da fatura anterior ora vem como lançamento ("Valor pendente do mês anterior"), ora só dentro do total. No
+  segundo caso o leitor aponta `total_mismatch`, e quem grava confere com a fatura anterior, que este arquivo não tem;
 - a parcela é lançada no início da fatura. A data da compra é estimada pelo começo do FITID, que parece ser o instante
   de criação. Isso não é documentado: use só como estimativa.
 

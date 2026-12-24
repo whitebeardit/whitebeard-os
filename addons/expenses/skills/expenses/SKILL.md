@@ -35,7 +35,8 @@ Documento pessoal nunca vai para a pasta, o banco ou as tarefas da empresa, nem 
     desfazer. Se `due_estimated`, diga o vencimento usado e pergunte se está certo; para corrigir, `undo_import` e
     `import_file` com `due`. Se houver `missing_bills`, peça a fatura que falta.
   - `already_imported`: diga que já estava lá e que nada mudou.
-  - Erro: diga o motivo. Não tente consertar o arquivo.
+  - Erro: diga o motivo. Não tente consertar o arquivo nem peça para exportar de novo o mesmo período: o banco gera o mesmo
+    arquivo. Se o erro pedir a fatura anterior, peça essa; depois dela, importe de novo o arquivo que já recebeu.
 - **PDF, foto, CSV, comprovante ou nota pessoal:** ainda não são lidos. Peça o OFX, que o banco envia por e-mail ao
   exportar o extrato ou a fatura. Um Pix ou uma compra já aparece no extrato: não registre à mão.
 

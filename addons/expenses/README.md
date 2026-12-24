@@ -18,7 +18,8 @@ Then send the OFX file to your assistant in a private chat, or ask "how much did
 ## Command line
 
 `ofx_reader.py` reads Nubank's OFX exports (checking account statement and credit card bill), types each entry and
-checks that the bill adds up. When `problems` is not empty, the file must not be stored.
+checks that the bill adds up. When `problems` is not empty, the file is not stored, with one exception: the difference is
+exactly what was left unpaid from the previous bill, already imported (or up to 2 cents of rounding).
 
 ```sh
 python3 addons/expenses/ofx_reader.py statement.ofx          # counts and totals only

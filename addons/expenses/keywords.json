@@ -42,5 +42,6 @@
   {"category": "personal_care.cosmetics", "patterns": ["o boticario", "natura", "sephora"]},
   {"category": "education.books_materials", "patterns": ["livraria*", "papelaria*"]},
   {"category": "education.languages", "patterns": ["cultura inglesa", "wizard", "ccaa"]},
-  {"category": "education.courses", "patterns": ["udemy", "alura", "coursera", "hotmart"]}
+  {"category": "education.courses", "patterns": ["udemy", "alura", "coursera", "hotmart"]},
+  {"category": "non_spending.loan_principal", "patterns": ["valor pendente do mes anterior"]}
 ]

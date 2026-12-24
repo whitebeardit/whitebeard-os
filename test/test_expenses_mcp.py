@@ -163,7 +163,7 @@ class ExpensesMcpTest(unittest.TestCase):
         labels = self.tool("list_categories")["categories"]
         for category in re.findall(r"`((?:non_spending|food)\.\w+)`", text):
             self.assertIn(category, labels)
-        fields = {"new_account", "already_imported", "due_estimated", "missing_bills", "goal_alerts", "data_until", "basis_label", "already_added", "not_in_statement"}
+        fields = {"new_account", "already_imported", "due_estimated", "missing_bills", "goal_alerts", "data_until", "basis_label", "already_added", "not_in_statement", "projected_level", "new_names"}
         self.assertLessEqual(set(re.findall(r"`([a-z]+_[a-z_]+)`", text)), set(TOOLS) | fields)
 
     def test_em10_goal_warns_once_when_it_is_crossed(self) -> None:
@@ -178,8 +178,31 @@ class ExpensesMcpTest(unittest.TestCase):
         report = self.tool("goal_report")
         self.assertEqual((report["month"], report["uncategorized"], [g["category"] for g in report["goals"]]), ("2026-02", "R$ 0,00", ["total", "food"]))
         self.assertEqual(report["data_until"], [{"source": "card", "member": "owner", "until": "2026-02-26"}])
+        # a fatura vai até o dia 26 de um mês de 28: o ritmo é uma regra de três em cima disso
+        self.assertEqual(report["pace"], {"day": "2026-02-26", "days_left": 2})
+        food = report["goals"][1]
+        self.assertEqual((food["expected"], food["projection"], food["projected_level"]), ("R$ 1.392,85", "R$ 1.329,46", "near"))
+        self.assertNotIn("pace", self.tool("goal_report", month="2026-01"))
         self.tool("remove_goal", category="food")
         self.assertEqual(len(self.tool("goal_report")["goals"]), 1)
+
+    def test_em14_month_against_the_months_before(self) -> None:
+        before = self.tmp / "doc_2_Nubank_2026-02-05.ofx"
+        before.write_text(file("card", [row("20260110", "-300.00", "Bistro Ficticio", fitid("20260109", 3))], "-300.00",
+                               "20251226", "20260126"), encoding="utf-8")
+        self.tool("import_file", path=str(before), member="owner")
+        self.load()
+        self.tool("add_rule", pattern="bistro", category="food.restaurants")
+        t = self.tool("spending_trends", month="2026-02")
+        self.assertEqual((t["open"], t["day"], t["total"], t["average"]), (True, "2026-02-26", "R$ 1.300,00", "R$ 100,00"))
+        food = t["rows"][0]
+        # média de 3 meses: 300 / 3 = 100; até o dia 26 de 28, o costume é 92,85
+        self.assertEqual((food["category"], food["spent"], food["average"], food["usual"], food["change"], food["above"]),
+                         ("food", "R$ 1.234,50", "R$ 100,00", "R$ 92,85", "R$ 1.141,65", True))
+        self.assertEqual([n["name"] for n in t["new_names"]], [])  # o bistrô já existia; a loja nova ficou abaixo de R$ 100
+        self.assertEqual([m["month"] for m in t["months"]], ["2025-11", "2025-12", "2026-01"])
+        closed = self.tool("spending_trends", month="2026-01")
+        self.assertEqual((closed["open"], closed["rows"][0]["usual"], closed["new_names"][0]["name"]), (False, "R$ 0,00", "Bistro Ficticio"))
 
     def test_em11_bad_goals_are_refused(self) -> None:
         for amount in ("0", "-10", "mil", "1.5", "10,999", ""):

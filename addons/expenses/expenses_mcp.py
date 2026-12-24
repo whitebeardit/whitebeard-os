@@ -62,7 +62,8 @@ def check_path(store: Store, path: str | None) -> str | None:
 
 
 def goal_rows(rows: list[dict]) -> list[dict]:
-    return [{**r, **{k: money(r[k]) for k in ("goal", "spent", "left")}, "percent": f"{r['percent']}%"} for r in rows]
+    return [{**r, **{k: money(r[k]) for k in ("goal", "spent", "left", "expected", "projection") if k in r},
+             "percent": f"{r['percent']}%"} for r in rows]
 
 
 def with_goals(store: Store, change) -> dict:
@@ -252,8 +253,18 @@ def remove_goal(store: Store, category: str) -> dict:
 def goal_report(store: Store, month: str | None = None) -> dict:
     month = check_month(month) or goals.latest_month(store)
     waiting = sum(i.amount for i in Report(store).items("monthly", month, UNCATEGORIZED))
-    return {"month": month, "goals": goal_rows(goals.progress(store, month)), "uncategorized": money(waiting),
-            "data_until": goals.data_until(store)}
+    rows = goals.progress(store, month)
+    pace = goals.pace(store, month, rows)
+    return {"month": month, "goals": goal_rows(rows), "uncategorized": money(waiting), "data_until": goals.data_until(store),
+            **({"pace": pace} if pace else {})}
+
+
+def spending_trends(store: Store, month: str | None = None) -> dict:
+    t = goals.trends(store, check_month(month) or goals.latest_month(store))
+    cash = ("spent", "average", "usual", "change")
+    return {**t, "total": money(t["total"]), "average": money(t["average"]),
+            "rows": [{**r, **{k: money(r[k]) for k in cash}} for r in t["rows"][:MAX_ROWS]],
+            "new_names": [{**n, "total": money(n["total"])} for n in t["new_names"]]}
 
 
 def create_dashboard(store: Store, month: str | None = None) -> dict:
@@ -303,7 +314,7 @@ TOOLS = {
                      {"month": MONTH, "path": PATH, "basis": BASIS, "member": ONLY_MEMBER,
                       "name": {**TEXT, "description": "parte do nome do estabelecimento"}, "limit": LIMIT}, []),
     "missing_bills": (missing_bills, "Períodos sem fatura entre duas faturas importadas do mesmo cartão.", {}, []),
-    "add_receipt": (add_receipt, "Registra o comprovante de um pagamento, com os campos lidos da imagem. `matched`: a compra já estava num "
+    "add_receipt": (add_receipt, "Registra o comprovante de um pagamento, com os campos lidos da imagem, ou ditos pela pessoa quando não há comprovante (dinheiro, Pix). `matched`: a compra já estava num "
                     "extrato ou numa fatura e nada foi somado; `added`: entrou como provisória, até o arquivo chegar; `already_added`: "
                     "comprovante repetido; `scheduled`: agendamento, nada gravado. Não use para pagamento de fatura de cartão.",
                     {"amount": {**TEXT, "description": "valor total pago, como está no comprovante: 1.234,56"},
@@ -323,7 +334,15 @@ TOOLS = {
     "remove_receipt": (remove_receipt, "Apaga um comprovante registrado errado. Só depois de a pessoa confirmar.", {"receipt": NUMBER}, ["receipt"]),
     "goal_report": (goal_report, "As metas do mês: valor, quanto já foi, quanto falta e `level` (ok, near a partir de 80%, over a partir "
                     "de 100%). `uncategorized` é gasto que ainda não entrou em nenhuma meta de categoria; `data_until` diz até que "
-                    "dia há dados de cada conta.", {"month": {**TEXT, "description": "AAAA-MM; sem ele, o mês mais novo com lançamento"}}, []),
+                    "dia há dados de cada conta. Com o mês ainda aberto vem `pace`: `expected` é quanto da meta cabia até `day`, "
+                    "`projection` é onde o mês fecha nesse passo (regra de três: estimativa, erra em conta paga de uma vez) e "
+                    "`projected_level` o nível em que fecharia.",
+                    {"month": {**TEXT, "description": "AAAA-MM; sem ele, o mês mais novo com lançamento"}}, []),
+    "spending_trends": (spending_trends, "O mês contra a média dos 3 anteriores, por grupo, do que mais subiu para o que mais caiu. "
+                        "`usual` é a média até o mesmo dia do mês (`day`), quando o mês está aberto; `above` marca o grupo pelo "
+                        "menos 30% e R$ 100 acima do costume. `new_names` são nomes que não apareceram nos meses anteriores. "
+                        "Mês com `complete: false` na comparação tem dados faltando: avise.",
+                        {"month": {**TEXT, "description": "AAAA-MM; sem ele, o mês mais novo com lançamento"}}, []),
     "create_dashboard": (create_dashboard, "Cria o painel do mês: uma imagem com os gráficos e um arquivo que abre no navegador e desce até "
                          "cada loja. Use quando pedirem painel, dashboard, gráfico ou relatório visual dos gastos.",
                          {"month": {**TEXT, "description": "AAAA-MM; sem ele, o mês mais novo com lançamento"}}, []),

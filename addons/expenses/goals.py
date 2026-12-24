@@ -65,7 +65,7 @@ def data_until(store: Store) -> list[dict]:
     """Até que dia cada conta tem dados: a fatura aberta vai até o dia em que foi importada, não até o fechamento."""
     rows = store.db.execute(
         "SELECT a.id, a.source, a.member, s.end, d.imported_at FROM statements s JOIN accounts a ON a.id = s.account_id"
-        " JOIN documents d ON d.id = s.document_id ORDER BY a.id").fetchall()
+        " JOIN documents d ON d.id = s.document_id WHERE a.source != 'receipt' ORDER BY a.id").fetchall()
     last: dict[int, dict] = {}
     for r in rows:
         until = min(r["end"], datetime.fromisoformat(r["imported_at"]).astimezone().date().isoformat())
@@ -79,7 +79,8 @@ def is_covered(store: Store, month: str) -> bool:
     first = date.fromisoformat(month + "-01")
     last = first.replace(day=calendar.monthrange(first.year, first.month)[1])
     accounts: dict[int, list[tuple[date, date]]] = {}
-    for r in store.db.execute("SELECT account_id, start, end FROM statements ORDER BY start"):
+    for r in store.db.execute("SELECT s.account_id, s.start, s.end FROM statements s JOIN accounts a ON a.id = s.account_id"
+                              " WHERE a.source != 'receipt' ORDER BY s.start"):
         accounts.setdefault(r["account_id"], []).append((date.fromisoformat(r["start"]), date.fromisoformat(r["end"])))
     for periods in accounts.values():
         day = first - timedelta(days=1)

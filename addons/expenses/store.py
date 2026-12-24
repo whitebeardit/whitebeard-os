@@ -41,9 +41,14 @@ CREATE TABLE rules (id INTEGER PRIMARY KEY, pattern TEXT NOT NULL, category TEXT
   direction TEXT, created_at TEXT NOT NULL);
 CREATE TABLE overrides (entry_id TEXT PRIMARY KEY, category TEXT NOT NULL, member TEXT, created_at TEXT NOT NULL);
 """
-# tabela nova, sem mudar as que já existem: o banco antigo ganha a tabela e continua na mesma versão
-GOALS = "CREATE TABLE IF NOT EXISTS goals (category TEXT PRIMARY KEY, amount INTEGER NOT NULL, created_at TEXT NOT NULL)"
-METHODS = ("credit_card", "debit_card", "pix", "transfer", "boleto", "other")
+# tabelas novas, sem mudar as que já existem: o banco antigo ganha as tabelas e continua na mesma versão
+NEW_TABLES = (
+    "CREATE TABLE IF NOT EXISTS goals (category TEXT PRIMARY KEY, amount INTEGER NOT NULL, created_at TEXT NOT NULL)",
+    "CREATE TABLE IF NOT EXISTS receipts (id INTEGER PRIMARY KEY AUTOINCREMENT, amount INTEGER NOT NULL, day TEXT NOT NULL, time TEXT,"
+    " payee TEXT NOT NULL, method TEXT NOT NULL, member TEXT NOT NULL, transaction_id TEXT, installments INTEGER, note TEXT,"
+    " entry_id TEXT, created_at TEXT NOT NULL)",
+)
+METHODS = ("credit_card", "debit_card", "pix", "transfer", "boleto", "cash", "other")
 BANK_TEXT = (
     (re.compile(r"Transferência (?:enviada|recebida) pelo Pix - (.+)", re.I), "pix"),
     (re.compile(r"Transferência (?:enviada|recebida) - (.+)", re.I), "transfer"),
@@ -149,7 +154,8 @@ class Store:
             self.db.executescript(f"BEGIN; {SCHEMA} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;")
         elif version != SCHEMA_VERSION:
             raise StoreError(f"banco na versão {version}, este código lê a {SCHEMA_VERSION}")
-        self.db.execute(GOALS)
+        for table in NEW_TABLES:
+            self.db.execute(table)
 
     def __enter__(self) -> "Store":
         return self
@@ -202,6 +208,7 @@ class Store:
                 account = self.insert_statement(st, doc, due)
                 if member:
                     self.db.execute("UPDATE accounts SET member = ? WHERE id = ?", (member, account))
+                receipts.place(self)
                 self.reclassify()
         except BaseException:
             if fresh:
@@ -277,6 +284,7 @@ class Store:
             for d in self.db.execute("SELECT id, sha256, due FROM documents WHERE undone = 0 ORDER BY position").fetchall():
                 st = ofx_reader.read(self.documents / f"{d['sha256']}.ofx")
                 self.insert_statement(st, d["id"], date.fromisoformat(d["due"]) if d["due"] else None)
+            receipts.place(self)
             self.reclassify()
         return {"document": document, "status": "undone",
                 "removed": before - self.db.execute("SELECT COUNT(*) FROM entries").fetchone()[0]}
@@ -375,3 +383,6 @@ class Transaction:
 
     def __exit__(self, kind: object, *exc: object) -> None:
         self.db.execute("ROLLBACK" if kind else "COMMIT")
+
+
+import receipts  # noqa: E402  (receipts usa este módulo)

@@ -113,7 +113,9 @@ class Report:
         return Item(e["id"], day, amount, e["category"], e["member"], e["merchant"], e["method"], **flags)
 
     def cash(self) -> list[Item]:
-        items = [self.item(e, date.fromisoformat(e["posted"]), -e["amount"]) for e in self.entries if e["source"] == "bank"]
+        # comprovante ainda sem extrato: já saiu, a não ser no cartão, que só sai quando a fatura for paga
+        items = [self.item(e, date.fromisoformat(e["posted"]), -e["amount"], forecast=e["source"] == "receipt" and e["method"] == "credit_card")
+                 for e in self.entries if e["source"] in ("bank", "receipt")]
         latest = {b["account_id"]: b for b in self.bills}
         refunded = {(e["account_id"], e["fitid"]) for e in self.entries if e["kind"] == "refund"}
         for b in self.bills:
@@ -210,7 +212,7 @@ class Report:
         for e in self.entries:
             if e["source"] == "bank" and e["category"] == "non_spending.family_transfer" and inside(e["posted"]):
                 family[e["member"]] -= e["amount"]
-        owner_of = {e["id"]: e["account_member"] for e in self.entries if e["source"] == "card"}
+        owner_of = {e["id"]: e["account_member"] for e in self.entries if e["source"] in ("card", "receipt")}
         for i in self.cash():
             day = i.day.isoformat()
             if not i.forecast and inside(day) and any(s["start"] <= day <= s["end"] for s in covered) and owner_of.get(i.entry) in family:

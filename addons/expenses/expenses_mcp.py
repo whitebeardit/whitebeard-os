@@ -20,6 +20,7 @@ from pathlib import Path
 
 import goals
 import ofx_reader
+import receipts
 from ofx_reader import OfxError
 from report import BASES, Report
 from store import METHODS, OWNER, UNCATEGORIZED, Store, StoreError, data_dir, member_key
@@ -212,6 +213,30 @@ def missing_bills(store: Store) -> dict:
     return {"missing": [{"start": g["start"], "end": g["end"]} for g in Report(store).gaps()]}
 
 
+def add_receipt(store: Store, amount: str, date: str, payee: str, method: str, member: str, time: str | None = None,
+                transaction_id: str | None = None, installments: int | None = None, note: str | None = None, status: str = "paid") -> dict:
+    result = with_goals(store, lambda: receipts.add(
+        store, cents(amount), date, payee, method, member, time, transaction_id, installments, note, status == "scheduled"))
+    e = store.db.execute("SELECT merchant, amount, posted, category, member FROM entries WHERE id = ?", (result.get("entry"),)).fetchone()
+    if e:
+        result.update(name=e["merchant"], amount=money(-e["amount"]), day=e["posted"], category=e["category"],
+                      label=store.taxonomy.labels[e["category"]], member=e["member"])
+    return result
+
+
+def list_receipts(store: Store, limit: int = 20) -> dict:
+    rows = store.db.execute("SELECT r.*, a.source FROM receipts r LEFT JOIN entries e ON e.id = r.entry_id"
+                            " LEFT JOIN accounts a ON a.id = e.account_id ORDER BY r.day DESC, r.id DESC").fetchall()
+    return {"receipts": len(rows), "waiting": sum(r["source"] == receipts.SOURCE for r in rows), "rows": [
+        {"receipt": r["id"], "day": r["day"], "name": r["payee"], "amount": money(r["amount"]), "installments": r["installments"],
+         "method": r["method"], "member": r["member"], "note": r["note"], "matched": r["source"] != receipts.SOURCE} for r in rows[:limit]]}
+
+
+def remove_receipt(store: Store, receipt: int) -> dict:
+    receipts.remove(store, receipt)
+    return {"receipt": receipt, "status": "removed"}
+
+
 def set_goal(store: Store, category: str, amount: str) -> dict:
     goals.set_goal(store, category, cents(amount))
     return goal_report(store)
@@ -268,6 +293,24 @@ TOOLS = {
                      {"month": MONTH, "path": PATH, "basis": BASIS, "member": ONLY_MEMBER,
                       "name": {**TEXT, "description": "parte do nome do estabelecimento"}, "limit": LIMIT}, []),
     "missing_bills": (missing_bills, "Períodos sem fatura entre duas faturas importadas do mesmo cartão.", {}, []),
+    "add_receipt": (add_receipt, "Registra o comprovante de um pagamento, com os campos lidos da imagem. `matched`: a compra já estava num "
+                    "extrato ou numa fatura e nada foi somado; `added`: entrou como provisória, até o arquivo chegar; `already_added`: "
+                    "comprovante repetido; `scheduled`: agendamento, nada gravado. Não use para pagamento de fatura de cartão.",
+                    {"amount": {**TEXT, "description": "valor total pago, como está no comprovante: 1.234,56"},
+                     "date": {**TEXT, "description": "dia do pagamento, AAAA-MM-DD"},
+                     "time": {**TEXT, "description": "hora, HH:MM:SS, se aparecer"},
+                     "payee": {**TEXT, "description": "quem recebeu, como está escrito; se houver beneficiário final, use o nome dele"},
+                     "method": {**TEXT, "enum": list(METHODS)},
+                     "member": {**TEXT, "description": f"de quem é a conta ou o cartão que pagou, não quem enviou: {OWNER} para o dono, "
+                                "ou o primeiro nome da pessoa. Se o comprovante não disser, pergunte"},
+                     "transaction_id": {**TEXT, "description": "ID da transação ou código de autenticação, inteiro, sem espaços"},
+                     "installments": {**NUMBER, "minimum": 2, "maximum": 48, "description": "número de parcelas, se parcelado"},
+                     "note": {**TEXT, "description": "o que foi comprado, se a pessoa disse ou se está na nota"},
+                     "status": {**TEXT, "enum": ["paid", "scheduled"], "description": "scheduled para comprovante de agendamento"}},
+                    ["amount", "date", "payee", "method", "member"]),
+    "list_receipts": (list_receipts, "Os comprovantes, do mais novo para o mais antigo. `matched: false` ainda espera o extrato ou a fatura.",
+                      {"limit": LIMIT}, []),
+    "remove_receipt": (remove_receipt, "Apaga um comprovante registrado errado. Só depois de a pessoa confirmar.", {"receipt": NUMBER}, ["receipt"]),
     "goal_report": (goal_report, "As metas do mês: valor, quanto já foi, quanto falta e `level` (ok, near a partir de 80%, over a partir "
                     "de 100%). `uncategorized` é gasto que ainda não entrou em nenhuma meta de categoria; `data_until` diz até que "
                     "dia há dados de cada conta.", {"month": {**TEXT, "description": "AAAA-MM; sem ele, o mês mais novo com lançamento"}}, []),

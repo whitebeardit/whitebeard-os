@@ -1,7 +1,7 @@
 # Expenses add-on
 
 Personal spending from the bank statements and card bills you send to the bot, classified and added up by month. Reads
-Nubank's OFX exports; receipts, invoices, PDF files and the visual dashboard come next.
+Nubank's OFX exports and payment receipts from a photo; PDF files, itemized invoices and the visual dashboard come next.
 
 ```sh
 ./bootstrap.sh --apply --addon expenses
@@ -15,6 +15,9 @@ Then send the OFX file to your assistant in a private chat, or ask "how much did
 - Company documents belong to the company's finance skill, if there is one. When it isn't clear, the assistant asks.
 - The assistant suggests categories; a rule is only saved after you confirm it.
 
+- Receipts (Pix, boleto, card, cash): the assistant reads the picture and sends the fields. If the payment is already in a
+  statement or bill, nothing is added; otherwise it counts as provisional until the file with it arrives. A scheduled
+  payment or a card bill payment is not spending.
 - Goals are monthly limits for the family: the total, a group or a category. The assistant warns at 80% and at 100%, when an
   import or a new category makes a goal cross that line.
 - `work` is for what a self-employed family member spends on their job. It is part of the spending, but not of the total goal.

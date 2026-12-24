@@ -53,8 +53,10 @@ jobs:
         run: python3 test/test_expenses_ofx.py
       - name: add-on expenses, banco, classificação e totais (dados inventados)
         run: python3 test/test_expenses_store.py
-      - name: add-on expenses (servidor MCP, EM1–EM9)
+      - name: add-on expenses (servidor MCP, EM1–EM13)
         run: python3 test/test_expenses_mcp.py
+      - name: add-on expenses, comprovantes (dados inventados)
+        run: python3 test/test_expenses_receipts.py
 
   install:
     needs: lint

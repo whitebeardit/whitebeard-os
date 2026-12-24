@@ -1,4 +1,4 @@
-"""Servidor MCP do add-on expenses (EM1–EM12), falando pelo stdio como o Hermes fala. Todos os dados são inventados."""
+"""Servidor MCP do add-on expenses (EM1–EM13), falando pelo stdio como o Hermes fala. Todos os dados são inventados."""
 from __future__ import annotations
 
 import json
@@ -160,7 +160,7 @@ class ExpensesMcpTest(unittest.TestCase):
         labels = self.tool("list_categories")["categories"]
         for category in re.findall(r"`((?:non_spending|food)\.\w+)`", text):
             self.assertIn(category, labels)
-        fields = {"new_account", "already_imported", "due_estimated", "missing_bills", "goal_alerts", "data_until"}
+        fields = {"new_account", "already_imported", "due_estimated", "missing_bills", "goal_alerts", "data_until", "already_added", "not_in_statement"}
         self.assertLessEqual(set(re.findall(r"`([a-z]+_[a-z_]+)`", text)), set(TOOLS) | fields)
 
     def test_em10_goal_warns_once_when_it_is_crossed(self) -> None:
@@ -206,6 +206,26 @@ class ExpensesMcpTest(unittest.TestCase):
         for name in ("list_pending", "list_entries", "spending_report", "goal_report", "goal_history"):
             self.assertNotIn("Empresa", json.dumps(self.tool(name)))
             self.assertNotIn("5.000,00", json.dumps(self.tool(name)))
+
+    def test_em13_receipt_is_answered_with_what_happened(self) -> None:
+        self.load()
+        old = {"amount": "1.234,50", "date": "2026-02-04", "payee": "Bistro Ficticio", "method": "credit_card", "member": "owner"}
+        self.assertEqual(self.tool("add_receipt", **old)["status"], "matched")
+        self.tool("set_goal", category="food", amount="50")
+        new = {"amount": "45,00", "date": "2026-02-20", "payee": "Padaria Ficticia", "method": "cash", "member": "owner", "note": "bolo"}
+        r = self.tool("add_receipt", **new)
+        self.assertEqual((r["status"], r["name"], r["amount"], r["label"]), ("added", "Padaria Ficticia", "R$ 45,00", "Padaria e café"))
+        self.assertEqual(r["goal_alerts"]["rows"][0]["percent"], "90%")
+        self.assertEqual(self.tool("add_receipt", **new)["status"], "already_added")
+        listed = self.tool("list_receipts")
+        self.assertEqual((listed["receipts"], listed["waiting"]), (2, 1))
+        self.assertEqual(len(self.tool("list_documents")["documents"]), 1)
+        self.tool("remove_receipt", receipt=r["receipt"])
+        self.assertEqual(self.tool("spending_report", basis="monthly")["total"], "R$ 1.300,00")
+        self.assertIn("pessoas são", self.refused("add_receipt", **{**new, "member": "beltrana"}))
+        self.assertIn("fatura", self.refused("add_receipt", **{**new, "payee": "Fatura do cartão Nubank"}))
+        self.refused("add_receipt", **{**new, "date": "2999-01-01"})
+        self.refused("add_receipt", **{**new, "date": "20/02/2026"})
 
 
 if __name__ == "__main__":

@@ -1,6 +1,7 @@
-"""report.py — totais de gasto do add-on expenses, nas visões caixa e competência.
+"""report.py — totais de gasto do add-on expenses, nas visões caixa, competência e mensal.
 
 Competência: a compra conta inteira na data em que foi feita, mesmo parcelada.
+Mensal: cada compra no dia em que foi feita e, do parcelado, só a parcela do mês. É a visão das metas.
 Caixa: conta quando o dinheiro sai. No cartão, é o dia em que a fatura foi paga. Se ela foi paga em partes, cada
 pagamento cobre as compras da mais antiga para a mais nova, então a soma do mês é sempre o que saiu. O que ainda não foi
 pago usa o vencimento e sai como previsão (`forecast`).
@@ -14,7 +15,7 @@ from datetime import date, timedelta
 
 from store import ROUNDING, UNCATEGORIZED, Store, member_key, normalize
 
-BASES = ("cash", "accrual")
+BASES = ("cash", "accrual", "monthly")
 PAYMENT_WINDOW = 45  # dias depois do fechamento em que um pagamento do extrato ainda pode ser desta fatura
 
 
@@ -156,6 +157,17 @@ class Report:
                    else add_months(date.fromisoformat(first["posted"]), 1 - first["installment"]))
             items.append(self.item(first, day, known + missing * -parts[-1]["amount"], estimated=missing > 0))
         return self.spending(items)
+
+    def monthly(self) -> list[Item]:
+        # a parcela é lançada quando a fatura abre, dias antes de o mês virar: pela data dela, duas cairiam no mesmo mês
+        closing = {b["id"]: b["end"] for b in self.bills}
+
+        def day(e) -> date:
+            n = e["installment"] or 1
+            if e["purchased"]:
+                return add_months(date.fromisoformat(e["purchased"]), n - 1)
+            return date.fromisoformat(closing[e["statement_id"]] if n > 1 else e["posted"])
+        return self.spending([self.item(e, day(e), -e["amount"]) for e in self.entries if e["kind"] != "bill_payment"])
 
     def spending(self, items: list[Item]) -> list[Item]:
         keep = {e["id"] for e in self.entries if is_spending(e)}

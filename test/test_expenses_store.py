@@ -1,4 +1,4 @@
-"""Banco, classificação e totais do add-on expenses (ES1–ES22). Todos os dados são inventados."""
+"""Banco, classificação e totais do add-on expenses (ES1–ES25). Todos os dados são inventados."""
 from __future__ import annotations
 
 import json
@@ -13,6 +13,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(ROOT / "addons" / "expenses"), str(ROOT / "test")]
 
+import goals  # noqa: E402
 from report import Report  # noqa: E402
 from store import Store, StoreError, matches, normalize, split_bank_text  # noqa: E402
 from test_expenses_ofx import file, fitid, row  # noqa: E402
@@ -252,6 +253,38 @@ class ExpensesStoreTest(unittest.TestCase):
             self.store.import_file(self.tmp / name, member="spouse")
         for month in (None, "2026-03"):
             self.assertEqual(Report(self.store).undetailed(month)["family"], {"spouse": 4000})
+
+    def test_es23_monthly_view_counts_the_purchase_day_and_one_installment(self) -> None:
+        self.feb(), self.mar()
+        self.assertEqual(self.total("monthly", "2026-02"), (10000 + 30000 + 5175, 0))
+        # a parcela 2 foi lançada em 26/02, mas é a de março; a outra compra de março foi estornada
+        self.assertEqual(self.total("monthly", "2026-03"), (30000, 0))
+        self.assertEqual(self.total("monthly")[0], 75175)
+
+    def test_es24_goal_levels_and_only_the_ones_that_went_up(self) -> None:
+        self.feb()  # combustível 100,00 e total 451,75 em fevereiro
+        for category, amount in (("total", 100000), ("transport", 12500), ("transport.fuel", 10000)):
+            goals.set_goal(self.store, category, amount)
+        rows = goals.progress(self.store, "2026-02")
+        self.assertEqual([(r["category"], r["spent"], r["percent"], r["level"]) for r in rows],
+                         [("total", 45175, 45, "ok"), ("transport", 10000, 80, "near"), ("transport.fuel", 10000, 100, "over")])
+        self.assertEqual([r["category"] for r in goals.crossed([], rows)], ["transport", "transport.fuel"])
+        self.assertEqual(goals.crossed(rows, rows), [])
+        near = [{**rows[2], "level": "near"}]
+        self.assertEqual([r["category"] for r in goals.crossed(near, [rows[2]])], ["transport.fuel"])
+        self.store.undo_import(1)
+        self.assertEqual(self.store.db.execute("SELECT COUNT(*) FROM goals").fetchone()[0], 3)
+
+    def test_es25_history_says_which_months_are_complete(self) -> None:
+        self.feb(), self.mar()
+        h = goals.history(self.store, 2, date(2026, 4, 10))
+        self.assertEqual(goals.latest_month(self.store, date(2026, 3, 5)), "2026-03")
+        self.assertEqual([(m["month"], m["complete"]) for m in h["months"]], [("2026-01", False), ("2026-02", True)])
+        self.assertEqual({r["category"]: r["average"] for r in h["rows"]}["transport"], 5000)
+        # um banco criado antes das metas ganha a tabela ao abrir
+        self.store.db.execute("DROP TABLE goals")
+        with Store(self.store.folder) as again:
+            self.assertEqual(goals.progress(again, "2026-02"), [])
 
     def test_es17_due_date_gaps_permissions_and_command_line(self) -> None:
         self.feb(due=date(2026, 3, 9))

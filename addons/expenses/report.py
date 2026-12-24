@@ -12,10 +12,13 @@ from collections import defaultdict
 from dataclasses import dataclass
 from datetime import date, timedelta
 
-from store import UNCATEGORIZED, Store, member_key
+from store import ROUNDING, UNCATEGORIZED, Store, member_key, normalize
 
 BASES = ("cash", "accrual")
 PAYMENT_WINDOW = 45  # dias depois do fechamento em que um pagamento do extrato ainda pode ser desta fatura
+
+
+CARRY_OVER = "valor pendente do mes anterior"  # como o Nubank chama o que ficou da fatura anterior
 
 
 @dataclass
@@ -36,8 +39,13 @@ def add_months(day: date, n: int) -> date:
     return date(day.year + y, m + 1, min(day.day, calendar.monthrange(day.year + y, m + 1)[1]))
 
 
+def is_carry_over(e) -> bool:
+    return e["source"] == "card" and normalize(e["description"]).startswith(CARRY_OVER)
+
+
 def is_spending(e) -> bool:
-    if e["category"].split(".")[0] in ("non_spending", "income"):
+    # as compras que ficaram sem pagar já contam na fatura em que foram feitas
+    if is_carry_over(e) or e["category"].split(".")[0] in ("non_spending", "income"):
         return False
     # entrada na conta sem classificação é receita a identificar, não gasto negativo
     return not (e["source"] == "bank" and e["amount"] > 0 and e["category"] == UNCATEGORIZED)
@@ -77,7 +85,27 @@ class Report:
                     later = same
                     self.matched_payments.add(same[0]["fitid"])
             out[b["id"]] = sorted((date.fromisoformat(e["posted"]), abs(e["amount"])) for e in own + later)
+        self.pay_carry_over(out)
         return out
+
+    def pay_carry_over(self, payments: dict[int, list[tuple[date, int]]]) -> None:
+        """O que ficou de uma fatura entra no total da seguinte; a parte do pagamento que o cobre volta para a de origem."""
+        by_end = {(b["account_id"], b["end"]): b for b in self.bills}
+        for b in reversed(self.bills):
+            previous = by_end.get((b["account_id"], b["start"]))
+            if not previous or b["balance"] is None:
+                continue
+            lines = self.by_bill[b["id"]]
+            hidden = sum(e["amount"] for e in lines if e["kind"] != "bill_payment" or e["prepayment"]) - b["balance"]
+            carry = max(hidden, 0) - sum(e["amount"] for e in lines if is_carry_over(e))
+            slots = payments[b["id"]]
+            while carry > 0 and slots:
+                day, amount = slots.pop(0)
+                part = min(carry, amount)
+                payments[previous["id"]].append((day, part))
+                carry -= part
+                if amount > part:
+                    slots.insert(0, (day, amount - part))
 
     @staticmethod
     def item(e, day: date, amount: int, **flags: bool) -> Item:
@@ -88,11 +116,11 @@ class Report:
         latest = {b["account_id"]: b for b in self.bills}
         refunded = {(e["account_id"], e["fitid"]) for e in self.entries if e["kind"] == "refund"}
         for b in self.bills:
-            lines = [e for e in self.by_bill[b["id"]] if e["kind"] != "bill_payment"]
+            lines = [e for e in self.by_bill[b["id"]] if e["kind"] != "bill_payment" and not is_carry_over(e)]
             slots = [[day, amount] for day, amount in self.payments[b["id"]]]
             due, paid = date.fromisoformat(b["due"]), sum(a for _, a in slots)
             debits, credits = [e for e in lines if e["amount"] < 0], [e for e in lines if e["amount"] >= 0]
-            settled = paid >= -sum(e["amount"] for e in lines)
+            settled = paid + ROUNDING >= -sum(e["amount"] for e in lines)
             last = slots[-1][0] if slots else due
             # o que foi devolvido na fatura diminui o último pagamento dela
             if settled and slots:
@@ -162,14 +190,18 @@ class Report:
             return not month or day.startswith(month)
         bills = -sum(e["amount"] for e in self.entries if e["source"] == "bank" and e["kind"] == "bill_payment"
                      and e["fitid"] not in self.matched_payments and inside(e["posted"]))
-        # o que foi para cada pessoa da família, menos o que as faturas dela já explicam no mesmo período
+        # o que foi para cada pessoa da família, menos o que as faturas dela já explicam. Só valem os dias que o extrato
+        # cobre: uma fatura paga fora deles não explica o dinheiro que aparece nele
+        covered = self.store.db.execute(
+            "SELECT s.start, s.end FROM statements s JOIN accounts a ON a.id = s.account_id WHERE a.source = 'bank'").fetchall()
         family: dict[str, int] = defaultdict(int)
         for e in self.entries:
             if e["source"] == "bank" and e["category"] == "non_spending.family_transfer" and inside(e["posted"]):
                 family[e["member"]] -= e["amount"]
         owner_of = {e["id"]: e["account_member"] for e in self.entries if e["source"] == "card"}
         for i in self.cash():
-            if not i.forecast and inside(i.day.isoformat()) and owner_of.get(i.entry) in family:
+            day = i.day.isoformat()
+            if not i.forecast and inside(day) and any(s["start"] <= day <= s["end"] for s in covered) and owner_of.get(i.entry) in family:
                 family[owner_of[i.entry]] -= i.amount
         return {"card_bills": bills, "family": {m: v for m, v in sorted(family.items()) if v > 0}}
 

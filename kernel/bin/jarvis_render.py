@@ -905,7 +905,10 @@ def main() -> int:
                 cmd.append(sq(m["url"]))
             for k, v in (m.get("headers") or {}).items():
                 cmd += ["--header", dq(f"{k}: {v}")]
-            for k, v in (m.get("env") or {}).items():
+            env = dict(m.get("env") or {})
+            if m.get("_addon") and m["transport"] == "stdio":  # como no Hermes: o add-on não escolhe tenant nem pasta
+                env.update(JARVIS_TENANT=tenant, JARVIS_DATA=data_dir)
+            for k, v in env.items():
                 cmd += ["--env", dq(f"{k}={v}")]
             if m["transport"] == "stdio":
                 cmd += ["--", sq(m["command"])] + [sq(a) for a in m.get("args", []) or []]

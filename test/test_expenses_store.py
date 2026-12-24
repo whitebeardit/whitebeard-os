@@ -1,4 +1,4 @@
-"""Banco, classificação e totais do add-on expenses (ES1–ES17). Todos os dados são inventados."""
+"""Banco, classificação e totais do add-on expenses (ES1–ES22). Todos os dados são inventados."""
 from __future__ import annotations
 
 import json
@@ -203,6 +203,55 @@ class ExpensesStoreTest(unittest.TestCase):
             self.store.import_file(self.tmp / name, member="spouse")
         self.assertEqual(Report(self.store).undetailed("2026-03")["family"], {"spouse": 1000})
         self.assertEqual(sum(i.amount for i in Report(self.store).items("cash", "2026-03", member="spouse")), 3000)
+
+    # fatura de fevereiro: 451,75. Pagou 400,00 em 04/03, e os 51,75 que ficaram entram na de março
+    def left_over(self, balance: str, *extra: str) -> dict:
+        rows = [row("20260304", "400.00", "Pagamento recebido", PAID_FEB), row("20260310", "-80.00", "Quadra Ficticia", fitid("20260309", 6))]
+        return self.add("m.ofx", "card", rows + list(extra), balance, "20260226", "20260326")
+
+    def paid_in_april(self, amount: str) -> None:
+        self.add("a.ofx", "card", [row("20260403", amount, "Pagamento recebido", PAID_MAR)], "0.00", "20260326", "20260426")
+
+    def test_es18_total_with_what_was_left_from_the_previous_bill(self) -> None:
+        with self.assertRaisesRegex(StoreError, "importe primeiro a fatura deste cartão que fechou em 26/02/2026"):
+            self.left_over("-131.75")
+        self.feb()
+        for wrong in ("-131.80", "-28.25", "-100.00"):
+            with self.assertRaisesRegex(StoreError, "total_mismatch"):
+                self.left_over(wrong)
+        self.assertEqual(self.left_over("-131.76")["added"], 2)  # o banco arredonda
+
+    def test_es19_payment_of_the_next_bill_settles_what_was_left(self) -> None:
+        self.feb(), self.left_over("-131.75")
+        self.assertEqual(self.total("cash", "2026-03"), (45175, 5175))
+        self.paid_in_april("131.75")
+        self.assertEqual(self.total("cash", "2026-03"), (40000, 0))
+        self.assertEqual(self.total("cash", "2026-04"), (5175 + 8000, 0))
+
+    def test_es20_what_was_left_listed_as_an_entry_is_not_spent_twice(self) -> None:
+        self.feb(), self.left_over("-131.75", row("20260304", "-51.75", "Valor pendente do mês anterior (rotativo)", "left"))
+        self.assertNotIn("Valor pendente do mês anterior (rotativo)", {p["merchant"] for p in self.store.pending()})
+        self.paid_in_april("131.75")
+        self.assertEqual(self.total("cash", "2026-03"), (40000, 0))
+        self.assertEqual(self.total("cash", "2026-04"), (5175 + 8000, 0))
+
+    def test_es21_rounding_does_not_leave_a_forecast(self) -> None:
+        self.add("r.ofx", "card", FEB, "-451.73", "20260126", "20260226")
+        with self.assertRaises(StoreError):
+            self.add("r2.ofx", "card", FEB, "-451.72", "20260126", "20260226")
+        self.add("m.ofx", "card", [row("20260304", "451.74", "Pagamento recebido", PAID_FEB)], "0.00", "20260226", "20260326")
+        self.assertEqual(self.total("cash", "2026-03"), (45175, 0))
+
+    def test_es22_bill_paid_outside_the_statement_does_not_explain_a_transfer(self) -> None:
+        self.bank()
+        self.store.add_rule("fulana exemplo", "non_spending.family_transfer", member="spouse")
+        hers = [("h1.ofx", [row("20260105", "-30.00", "Padaria", "h1")], "-30.00", "20251226", "20260126"),
+                ("h2.ofx", [row("20260204", "30.00", "Pagamento recebido", "h2")], "0.00", "20260126", "20260226")]
+        for name, rows, balance, start, end in hers:
+            (self.tmp / name).write_text(file("card", rows, balance, start, end).replace("card-one", "card-two"), encoding="utf-8")
+            self.store.import_file(self.tmp / name, member="spouse")
+        for month in (None, "2026-03"):
+            self.assertEqual(Report(self.store).undetailed(month)["family"], {"spouse": 4000})
 
     def test_es17_due_date_gaps_permissions_and_command_line(self) -> None:
         self.feb(due=date(2026, 3, 9))
